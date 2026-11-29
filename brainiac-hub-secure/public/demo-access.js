@@ -16,7 +16,7 @@ function demoActionModule(el){
  if(d.viewStaff||d.editStaff)return 'staff';
  if(d.newStudy!==undefined||d.editStudy||d.plan)return 'plans';
  if(d.historyAssessment||d.slotAssessment||d.assessmentType||d.assessmentOpen||d.assessment||id.startsWith('assessment-'))return 'assessments';
- if(d.therapyOpen||d.therapyMode||d.therapyDay||id==='soap-add-target')return 'therapy-sessions';
+ if(d.therapyOpen||d.therapyNew||d.therapyNote||d.therapyMode||d.therapyDay||id==='soap-add-target')return 'therapy-sessions';
  if(d.noteFromPlan||['new-class-note','preload-plan','confirm-preload','save-note-draft','no-study-plan'].includes(id))return 'class-notes';
  return null;
 }
