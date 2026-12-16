@@ -221,6 +221,7 @@ function requirePermanentStaff(array $user): void {
 }
 // HR Settings (Public to permanent staff for center coordinates, admin for saving)
 if($method==='GET' && $action==='hr_settings') {
+    requirePermanentStaff($u);
     ensureHrTables();
     $s=query('SELECT * FROM hub_hr_settings WHERE id=1')->fetch();
     reply(['settings'=>$s?:[]]);
@@ -294,7 +295,7 @@ if($method==='POST' && $action==='clock_in') {
     $id=uid();
     query('INSERT INTO hub_staff_attendance(id,user_id,user_name,user_role,work_date,clock_in,clock_out,duration_minutes,latitude,longitude,distance_meters,device_type,work_location,status,note,created_at,updated_at) VALUES(?,?,?,?,?,?,NULL,0,?,?,?,?,?,?,?,?,?)',
         [$id,$u['id'],$u['name'],$u['role'],$my['date'],$my['iso'],$lat,$lon,$dist,$isMobile?'Mobile':'Desktop',$loc,$status,$note,stamp(),stamp()]);
-    audit('clock_in',['date'=>$my['date'],'time'=>$my['time'],'dist'=>$dist],$u['id']);
+    audit('clock_in',['date'=>$my['date'],'time'=>$my['time'],'dist'=>$dist,'ip'=>$_SERVER['REMOTE_ADDR']??'','ua'=>substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,160)],$u['id']);
     $rec=query('SELECT * FROM hub_staff_attendance WHERE id=?',[$id])->fetch();
     reply(['ok'=>true,'record'=>$rec,'message'=>'Clock In berjaya disahkan pada '.$my['time'].' (Jarak: '.$dist.'m). Selamat bertugas!']);
 }
@@ -396,7 +397,7 @@ if($method==='POST' && $action==='apply_leave') {
     if($reason==='')fail(422,'Sila masukkan sebab permohonan cuti.');
     if(in_array($type,['medical','hospitalisation'],true) && $attachmentUrl==='')fail(422,'Wajib memuat naik foto atau dokumen PDF sijil cuti sakit (MC) / pengesahan hospital.');
     if($attachmentUrl!==''){
-        if(!preg_match('/^data:(image\/[a-zA-Z0-9.+-]+|application\/pdf);base64,/i',$attachmentUrl))fail(422,'Format dokumen sokongan mesti foto (JPG/PNG) atau PDF sahaja.');
+        if(!preg_match('/^data:(image\/(jpeg|jpg|png|gif|webp)|application\/pdf);base64,/i',$attachmentUrl))fail(422,'Format dokumen sokongan mesti foto (JPG/PNG) atau PDF sahaja.');
         if(strlen($attachmentUrl)>9500000)fail(422,'Saiz dokumen sokongan terlalu besar. Sila pilih fail bawah 6 MB.');
     }
 
@@ -436,7 +437,7 @@ if($method==='POST' && $action==='apply_claim') {
     if($clinic==='')fail(422,'Sila masukkan nama klinik/hospital.');
     if($amount<=0)fail(422,'Jumlah tuntutan mesti lebih daripada RM0.');
     if($receiptUrl==='')fail(422,'Wajib memuat naik foto atau dokumen PDF resit bil rawatan klinik.');
-    if(!preg_match('/^data:(image\/[a-zA-Z0-9.+-]+|application\/pdf);base64,/i',$receiptUrl))fail(422,'Format resit mesti foto (JPG/PNG) atau PDF sahaja.');
+    if(!preg_match('/^data:(image\/(jpeg|jpg|png|gif|webp)|application\/pdf);base64,/i',$receiptUrl))fail(422,'Format resit mesti foto (JPG/PNG) atau PDF sahaja.');
     if(strlen($receiptUrl)>9500000)fail(422,'Saiz fail resit terlalu besar. Sila pilih fail bawah 6 MB.');
 
     $year=(int)substr($treatDate,0,4);
@@ -497,7 +498,8 @@ if($method==='POST' && $action==='admin_attendance_save') {
     $note=trim((string)($b['note']??''));
     $mins=(int)($b['duration_minutes']??0);
     if($mins<=0&&$clockIn!==''&&$clockOut!==''){
-        $mins=max(0,(int)round((strtotime($clockOut)-strtotime($clockIn))/60));
+        $inTs=strtotime($clockIn);$outTs=strtotime($clockOut);
+        if($inTs!==false&&$outTs!==false)$mins=max(0,(int)round(($outTs-$inTs)/60));
     }
     if($id){
         $old=query('SELECT * FROM hub_staff_attendance WHERE id=?',[$id])->fetch();
@@ -578,6 +580,7 @@ if($method==='POST' && $action==='admin_leave_action') {
 if($method==='POST' && $action==='admin_leave_balance_save') {
     ensureHrTables();
     $userId=trim((string)($b['user_id']??''));
+    if(!$userId||!query('SELECT id FROM hub_users WHERE id=?',[$userId])->fetch())fail(404,'Staf tidak ditemui.');
     $year=(int)($b['year']??date('Y'));
     $annTotal=max(0,(float)($b['annual_total']??12));
     $annCarry=max(0,(float)($b['annual_carry_forward']??0));
@@ -628,8 +631,8 @@ if($method==='POST' && $action==='admin_claim_action') {
         $amt=(float)$claim['amount'];
         $year=(int)$claim['year'];
         ensureStaffClaimAllowance($claim['user_id'],$year);
-        query('UPDATE hub_medical_allowance_balances SET amount_used=amount_used+?, balance=GREATEST(0,balance-?), updated_at=? WHERE user_id=? AND year=?',
-            [$amt,$amt,stamp(),$claim['user_id'],$year]);
+        query('UPDATE hub_medical_allowance_balances SET amount_used=amount_used+?, balance=CASE WHEN balance-?<0 THEN 0 ELSE balance-? END, updated_at=? WHERE user_id=? AND year=?',
+            [$amt,$amt,$amt,stamp(),$claim['user_id'],$year]);
     }
     audit('admin_claim_action',['id'=>$id,'status'=>$actionType],$u['id']);
     $pdo->commit();
@@ -638,6 +641,7 @@ if($method==='POST' && $action==='admin_claim_action') {
 if($method==='POST' && $action==='admin_claim_balance_save') {
     ensureHrTables();
     $userId=trim((string)($b['user_id']??''));
+    if(!$userId||!query('SELECT id FROM hub_users WHERE id=?',[$userId])->fetch())fail(404,'Staf tidak ditemui.');
     $year=(int)($b['year']??date('Y'));
     $limit=max(0,(float)($b['annual_limit']??500.00));
     $bal=query('SELECT id, amount_used FROM hub_medical_allowance_balances WHERE user_id=? AND year=?',[$userId,$year])->fetch();
@@ -730,10 +734,11 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
     if(!preg_match('/^\d{4}-\d{2}$/',$yearMonth))fail(422,'Format bulan tidak sah (YYYY-MM).');
 
     $settings=query('SELECT * FROM hub_hr_settings WHERE id=1')->fetch();
-    $payDay=str_pad((string)($settings['pay_day']??27),2,'0',STR_PAD_LEFT);
-    $payDate=$yearMonth.'-'.$payDay;
     $cutStart=$yearMonth.'-01';
     $lastDay=date('t',strtotime($cutStart));
+    $payDayNum=min((int)$lastDay,max(1,(int)($settings['pay_day']??27)));
+    $payDay=str_pad((string)$payDayNum,2,'0',STR_PAD_LEFT);
+    $payDate=$yearMonth.'-'.$payDay;
     $cutEnd=$yearMonth.'-'.$lastDay;
 
     $users=query("SELECT * FROM hub_users WHERE role IN ('admin','teacher') AND active=1")->fetchAll();
@@ -826,7 +831,8 @@ if($method==='GET' && $action==='admin_payroll_export_kwsp') {
     $slips=query('SELECT p.*, prof.ic_no, prof.epf_no FROM hub_payslips p LEFT JOIN hub_staff_payroll_profiles prof ON p.user_id = prof.user_id WHERE p.`year_month`=?',[$yearMonth])->fetchAll();
     if(empty($slips))fail(404,'Tiada rekod gaji bagi bulan '.$yearMonth.'. Sila proses penggajian dahulu.');
 
-    $epfEmployerNo=str_pad(preg_replace('/[^0-9]/','',$settings['epf_employer_no']??'12345678'),8,'0',STR_PAD_LEFT);
+    $rawEpfNo=preg_replace('/[^0-9]/','',(string)($settings['epf_employer_no']??''));
+    $epfEmployerNo=str_pad($rawEpfNo!==''?$rawEpfNo:'12345678',8,'0',STR_PAD_LEFT);
     $employerName=strtoupper(substr($settings['center_name']??'BERUNTUNG BRAINIAC',0,40));
     $mY=date('mY',strtotime($yearMonth.'-01'));
 
@@ -846,7 +852,7 @@ if($method==='GET' && $action==='admin_payroll_export_kwsp') {
     }
 
     $cell=fn($v)=>'"'.str_replace('"','""',$v).'"';
-    $out="\uFEFF";
+    $out="\u{FEFF}";
     $out.="BORANG A - KWSP (i-Akaun Upload File)\r\n";
     $out.="NO MAJIKAN:,".$cell($epfEmployerNo).",NAMA MAJIKAN:,".$cell($employerName).",BULAN CARUMAN:,".$cell($mY)."\r\n";
     $out.="JUMLAH PEKERJA:,".count($slips).",JUMLAH UPAH:,".number_format($totWages,2,'.','').",JUMLAH CARUMAN MAJIKAN:,".number_format($totEr,2,'.','').",JUMLAH CARUMAN PEKERJA:,".number_format($totEe,2,'.','').",JUMLAH BESAR:,".number_format($totEr+$totEe,2,'.','')."\r\n\r\n";

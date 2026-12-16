@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 ini_set('display_errors', '0');
+date_default_timezone_set('Asia/Kuala_Lumpur');
 header('Cache-Control: no-store, private, max-age=0');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
