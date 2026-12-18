@@ -1,6 +1,8 @@
 Options -Indexes
 DirectoryIndex index.html
-<FilesMatch "(^\.|\.(sql|log|bak|zip|md|json|map)$)">
+# Block dotfiles, sensitive extensions, and initial setup files in production.
+# For a brand-new installation, temporarily remove ^setup\.(html|js)$| until the first Admin is created.
+<FilesMatch "(^\.|^setup\.(html|js)$|\.(sql|log|bak|zip|md|json|map)$)">
   Require all denied
 </FilesMatch>
 <IfModule mod_headers.c>

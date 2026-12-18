@@ -59,9 +59,9 @@ Gunakan nilai string PHP yang sah: jika kata laluan mengandungi `'` atau `\`, ak
 
 ## 5. Cipta Admin pertama
 
-Buka **https://brainiachub.io/setup.html**. Masukkan kod pemasangan, nama, emel dan kata laluan Admin (sekurang-kurangnya 12 aksara). Ini bukan kata laluan Hostinger.
+Buka **https://brainiachub.io/setup.html**. Masukkan kod pemasangan, nama, emel dan kata laluan Admin (sekurang-kurangnya 12 aksara). Ini bukan kata laluan Hostinger. *(Nota: `public/.htaccess` menyekat `setup.html` dan `setup.js` secara lalai untuk keselamatan pengeluaran; buang `^setup\.(html|js)$|` buat sementara waktu hanya jika membuat pemasangan baharu dari awal, kemudian aktifkan semula selepas Admin pertama dicipta.)*
 
-Selepas berjaya, buka halaman utama dan log masuk. Setup menolak semua percubaan mencipta Admin tambahan selepas akaun pertama wujud. Boleh kosongkan `setup_token` dalam konfigurasi selepas selesai.
+Selepas berjaya, buka halaman utama dan log masuk. Setup menolak semua percubaan mencipta Admin tambahan selepas akaun pertama wujud. Kosongkan `setup_token` dalam `brainiac-private/config.php` selepas selesai, pastikan `allow_http_local` kekal `false`, dan simpan fail sandaran `.sql`/`.json` (yang mengandungi `password_hash` dan rekod klinikal/HR) dalam storan berenkripsi atau terhad akses.
 
 Admin kemudian boleh membuka **Akaun pengguna** untuk mencipta akaun Cikgu dan Terapis. Mereka wajib menukar kata laluan sementara semasa login pertama. Akaun boleh dinyahaktifkan; sesi lama akan ditolak pada permintaan berikutnya. Profil staf untuk jadual masih didaftarkan di **Staf**, berasingan daripada akaun login.
 
