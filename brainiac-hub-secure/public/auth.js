@@ -105,6 +105,19 @@ async function loadBackupSummary(selector){
   const current=document.querySelector(selector);if(current)current.textContent=err.message||'Ringkasan pangkalan data tidak tersedia.';
  }
 }
+async function loadSecurityAlerts(selector){
+ const el=document.querySelector(selector);if(!el)return;
+ try{
+  const s=await api('admin_security_alerts');
+  const current=document.querySelector(selector);if(!current)return;
+  const rows=Array.isArray(s.recent_failed_logins)?s.recent_failed_logins:[];
+  const summary=`<p class="field-hint"><b>${Number(s.failed_logins_24h)||0}</b> percubaan log masuk gagal (24 jam) · <b>${Number(s.active_rate_locks)||0}</b> sekatan kadar aktif</p>`;
+  const list=rows.length?`<div class="records">${rows.map(r=>`<div class="record"><div><h3>${esc(r.email||'—')}</h3><p>${esc(r.created_at||'')} · IP: ${esc(r.ip||'—')}${r.ua?' · '+esc(r.ua):''}</p></div><span class="badge amber">Gagal</span></div>`).join('')}</div>`:'<p class="empty">Tiada percubaan log masuk gagal direkodkan.</p>';
+  current.innerHTML=summary+list;
+ }catch(err){
+  const current=document.querySelector(selector);if(current)current.textContent=err.message||'Log keselamatan tidak tersedia.';
+ }
+}
 function openBackupDialog(){
  open('Sandaran Penuh Pangkalan Data',`<p class="dialog-copy">Muat turun salinan lengkap kesemua 14 jadual pangkalan data MySQL (rekod klinikal EHR, akaun pengguna, kehadiran GPS, cuti &amp; MC, tuntutan perubatan, penggajian dan log audit).</p><p class="field-hint" id="dialog-backup-summary">Memuatkan ringkasan jadual pangkalan data…</p><div class="records"><div class="record"><div><h3>Sandaran Pemulihan Penuh (.sql)</h3><p>Format terbaik untuk pemulihan semula terus melalui phpMyAdmin → Import sekiranya berlaku kehilangan data.</p></div><button class="primary" type="button" data-backup-format="sql">Muat Turun (.sql)</button></div><div class="record"><div><h3>Arkib Data JSON (.json)</h3><p>Salinan berstruktur untuk rujukan atau arkib dalaman (kata laluan log masuk disunting keluar).</p></div><button class="secondary" type="button" data-backup-format="json">Muat Turun (.json)</button></div></div><p class="field-hint">Simpan fail sandaran secara peribadi dan sulit. Jangan muat naik fail ini ke folder awam pelayan.</p><div class="dialog-actions"><button class="secondary" type="button" data-cancel>Tutup</button></div>`);
  loadBackupSummary('#dialog-backup-summary');

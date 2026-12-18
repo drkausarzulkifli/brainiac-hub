@@ -22,7 +22,7 @@ if($method==='POST' && $action==='login') {
     limit('ip:'.($_SERVER['REMOTE_ADDR']??''),30);limit('email:'.$email,8);
     $u=query('SELECT * FROM hub_users WHERE email=?',[$email])->fetch();
     $valid=password_verify((string)($b['password']??''),$u['password_hash']??'$2y$12$0xosv0RZ9bHPgeQArSpI4u6ZYK1yA6hRTvXBqBS1KR5Wgc.0eyVJm');
-    if(!$u||!$valid||!(int)$u['active']){audit('login_failed');fail(401,'Emel atau kata laluan tidak tepat.');}
+    if(!$u||!$valid||!(int)$u['active']){audit('login_failed',['email'=>substr($email,0,190),'ip'=>$_SERVER['REMOTE_ADDR']??'','ua'=>substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,160)]);fail(401,'Emel atau kata laluan tidak tepat.');}
     session_regenerate_id(true);$_SESSION=['uid'=>$u['id'],'version'=>(int)$u['version'],'started'=>time(),'seen'=>time(),'csrf'=>bin2hex(random_bytes(32))];
     audit('login');reply(['user'=>publicUser($u),'csrf'=>$_SESSION['csrf']]);
 }
@@ -44,15 +44,34 @@ if($method==='GET' && $action==='state') {
 if($method==='POST' && $action==='state') {
     $next=$b['data']??null;$base=$b['base']??null;$rev=$b['revision']??null;$request=$b['requestId']??'';
     $access=['sessions'=>['admin','teacher','therapist'],'plans'=>['admin','teacher'],'enquiries'=>['admin'],'studentProfiles'=>['admin','teacher','therapist'],'staffProfiles'=>['admin'],'datedBookings'=>['admin','teacher','therapist'],'weeklyBookings'=>['admin'],'classNotes'=>['admin','teacher'],'assessments'=>['admin','therapist'],'therapyNotes'=>['admin','therapist'],'progressReports'=>['admin','teacher','therapist']];
-    $validateState=static function($obj) use ($access){
+    $validateVal=static function(mixed $val,int $depth=0) use (&$validateVal): void {
+        if($depth>8)fail(422,'Struktur rekod terlalu dalam.');
+        if($val===null||is_bool($val)||is_int($val))return;
+        if(is_float($val)){if(!is_finite($val))fail(422,'Nilai nombor tidak sah.');return;}
+        if(is_string($val)){if(strlen($val)>65535)fail(422,'Medan teks melebihi had saiz maksimum.');return;}
+        if(is_array($val)){
+            if(count($val)>500)fail(422,'Senarai dalam rekod melebihi had maksimum.');
+            foreach($val as $k=>$v){
+                if(is_string($k)&&strlen($k)>128)fail(422,'Nama medan dalam rekod terlalu panjang.');
+                $validateVal($v,$depth+1);
+            }
+            return;
+        }
+        fail(422,'Jenis data rekod tidak sah.');
+    };
+    $validateState=static function($obj) use ($access,$validateVal){
         if(!is_array($obj)||array_diff(array_keys($obj),array_keys($access))||array_diff(array_keys($access),array_keys($obj)))fail(422,'Struktur rekod tidak sah.');
         foreach($obj as $collection=>$rows){
             if(!is_array($rows)||!array_is_list($rows)||count($rows)>20000)fail(422,'Koleksi rekod tidak sah.');
             $ids=[];foreach($rows as $r){
-                if(!is_array($r))fail(422,'Rekod tidak sah.');
+                if(!is_array($r)||count($r)>60)fail(422,'Rekod tidak sah.');
                 $key=$collection==='datedBookings'?'key':'id';
                 if(!isset($r[$key])||(!is_string($r[$key])&&!is_int($r[$key]))||isset($ids[(string)$r[$key]]))fail(422,'ID rekod kosong atau berulang.');
                 if(!preg_match($key==='key'?'/^[A-Za-z0-9_.:%!\x27()*-]{1,600}$/D':'/^[A-Za-z0-9_.:-]{1,100}$/D',(string)$r[$key]))fail(422,'Format ID rekod tidak sah.');
+                foreach($r as $rk=>$rv){
+                    if(!is_string($rk)||!preg_match('/^[A-Za-z0-9_.-]{1,64}$/D',$rk))fail(422,'Nama medan rekod tidak sah.');
+                    $validateVal($rv,0);
+                }
                 $ids[(string)$r[$key]]=true;
             }
         }
@@ -885,6 +904,24 @@ if($method==='POST' && $action==='users') {
         $id=uid();query('INSERT INTO hub_users(id,email,name,role,password_hash,active,must_change,created_at) VALUES(?,?,?,?,?,?,1,?)',[$id,$email,$name,$role,$hash,$active,stamp()]);
     }
     audit('user_updated',['id'=>$id,'role'=>$role,'active'=>$active,'password_reset'=>(bool)$hash]);$pdo->commit();reply(['ok'=>true]);
+}
+if($method==='GET' && $action==='admin_security_alerts') {
+    $since=gmdate('Y-m-d\TH:i:s\Z',time()-86400);
+    $failed24h=(int)query("SELECT COUNT(*) FROM hub_audit WHERE action='login_failed' AND created_at>=?",[$since])->fetchColumn();
+    $rows=query("SELECT id, metadata, created_at FROM hub_audit WHERE action='login_failed' ORDER BY created_at DESC LIMIT 15")->fetchAll();
+    $recent=array_map(static function(array $r): array {
+        $m=json_decode((string)($r['metadata']??'{}'),true);
+        if(!is_array($m))$m=[];
+        return [
+            'id'=>$r['id'],
+            'created_at'=>$r['created_at'],
+            'email'=>(string)($m['email']??'—'),
+            'ip'=>(string)($m['ip']??'—'),
+            'ua'=>(string)($m['ua']??'')
+        ];
+    },$rows);
+    $activeLocks=(int)query('SELECT COUNT(*) FROM hub_rate WHERE attempts>8 AND expires>?',[time()])->fetchColumn();
+    reply(['failed_logins_24h'=>$failed24h,'active_rate_locks'=>$activeLocks,'recent_failed_logins'=>$recent]);
 }
 
 // Full Database Backup (Admin only)
