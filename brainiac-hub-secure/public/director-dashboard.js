@@ -2,8 +2,32 @@
 let directorDate = typeof malaysiaToday === 'function' ? malaysiaToday() : new Date().toISOString().slice(0, 10);
 let directorMonth = directorDate.slice(0, 7);
 let directorTab = 'daily'; // 'daily' | 'weekly' | 'monthly'
+let directorSort = 'time'; // 'time' | 'staff' | 'program'
+let directorProgramFilter = 'all'; // 'all' | 'ot' | 'speech' | 'eip'
 let directorCache = null;
 let directorLoading = false;
+
+function dirSortAndFilterBookings(list) {
+ const filtered = (list || []).filter(b => directorProgramFilter === 'all' || b.mode === directorProgramFilter);
+ const progRank = { ot: 0, speech: 1, eip: 2 };
+ return [...filtered].sort((a, b) => {
+  if (directorSort === 'staff') {
+   const cmp = String(a.staff || '').localeCompare(String(b.staff || ''));
+   if (cmp !== 0) return cmp;
+   return String(a.time || '').localeCompare(String(b.time || ''));
+  }
+  if (directorSort === 'program') {
+   const ra = progRank[a.mode] ?? 9, rb = progRank[b.mode] ?? 9;
+   if (ra !== rb) return ra - rb;
+   const tCmp = String(a.time || '').localeCompare(String(b.time || ''));
+   if (tCmp !== 0) return tCmp;
+   return String(a.staff || '').localeCompare(String(b.staff || ''));
+  }
+  const tCmp = String(a.time || '').localeCompare(String(b.time || ''));
+  if (tCmp !== 0) return tCmp;
+  return String(a.staff || '').localeCompare(String(b.staff || ''));
+ });
+}
 
 function dirFormatTimeMY(iso) {
  if (!iso) return '—';
@@ -254,7 +278,8 @@ function renderDirectorDaily(srv, todayBookingsList, nextDate, nextBookingsList)
  `;
 
  // Student attendance & notes table
- const sessionRowsHtml = todayBookingsList.length ? todayBookingsList.sort((a, b) => String(a.time).localeCompare(String(b.time))).map(b => {
+ const sortedTodayBookings = dirSortAndFilterBookings(todayBookingsList);
+ const sessionRowsHtml = sortedTodayBookings.length ? sortedTodayBookings.map(b => {
   const ns = dirBookingNoteStatus(b);
   const stuHtml = (b.students || []).map(sid => {
    const st = dirBookingStudentStatus(b, sid);
@@ -270,7 +295,7 @@ function renderDirectorDaily(srv, todayBookingsList, nextDate, nextBookingsList)
     <td>${demoCanAccess(demoBookingModule(b)) ? `<button type="button" class="secondary mini-btn" data-booking-work="${esc(b.key)}">Buka</button>` : '—'}</td>
    </tr>
   `;
- }).join('') : `<tr><td colspan="5" class="empty">Tiada sesi dijadualkan pada ${formatPlannerDate(directorDate)}.</td></tr>`;
+ }).join('') : `<tr><td colspan="5" class="empty">Tiada sesi sepadan pada ${formatPlannerDate(directorDate)}.</td></tr>`;
 
  // Staff attendance & location table
  const radius = Number(srv.settings?.geofence_radius_meters) || 100;
@@ -318,7 +343,8 @@ function renderDirectorDaily(srv, todayBookingsList, nextDate, nextBookingsList)
  }).join('') : `<tr><td colspan="5" class="empty">Tiada staf tetap berdaftar.</td></tr>`;
 
  // Next day expected attendance
- const nextRowsHtml = nextBookingsList.length ? nextBookingsList.sort((a, b) => String(a.time).localeCompare(String(b.time))).map(b => `
+ const sortedNextBookings = dirSortAndFilterBookings(nextBookingsList);
+ const nextRowsHtml = sortedNextBookings.length ? sortedNextBookings.map(b => `
   <div class="record">
    <div>
     <h3>${esc(slotLabel(b.mode, b.time))} · ${esc(plannerPrograms[b.mode] || b.mode)}</h3>
@@ -333,12 +359,29 @@ function renderDirectorDaily(srv, todayBookingsList, nextDate, nextBookingsList)
   <div class="columns">
    <div>
     <section class="panel">
-     <div class="panel-head">
+     <div class="panel-head" style="flex-wrap:wrap;gap:12px">
       <div>
        <h2>Kehadiran Pelajar &amp; Status Nota Staf</h2>
        <p>${formatPlannerDate(directorDate)} · ${stStats.present} Hadir, ${stStats.absent} Tidak Hadir, ${stStats.pending} Belum Ditanda</p>
       </div>
-      <button type="button" class="text-btn" data-go="attendance">Urus kehadiran →</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
+       <label class="field" style="margin:0;min-width:160px">Susun ikut
+        <select id="dir-sort" aria-label="Susun jadual">
+         <option value="time" ${directorSort === 'time' ? 'selected' : ''}>Masa (Awal → Lewat)</option>
+         <option value="staff" ${directorSort === 'staff' ? 'selected' : ''}>Terapis / Guru (A–Z)</option>
+         <option value="program" ${directorSort === 'program' ? 'selected' : ''}>Program (OT / ST / EIP)</option>
+        </select>
+       </label>
+       <label class="field" style="margin:0;min-width:130px">Program
+        <select id="dir-prog-filter" aria-label="Tapis program">
+         <option value="all" ${directorProgramFilter === 'all' ? 'selected' : ''}>Semua</option>
+         <option value="ot" ${directorProgramFilter === 'ot' ? 'selected' : ''}>OT sahaja</option>
+         <option value="speech" ${directorProgramFilter === 'speech' ? 'selected' : ''}>ST sahaja</option>
+         <option value="eip" ${directorProgramFilter === 'eip' ? 'selected' : ''}>EIP sahaja</option>
+        </select>
+       </label>
+       <button type="button" class="text-btn" data-go="attendance">Urus kehadiran →</button>
+      </div>
      </div>
      <div class="hr-table-wrap">
       <table class="hr-table">
@@ -563,6 +606,14 @@ document.addEventListener('change', e => {
   directorMonth = e.target.value;
   directorCache = null;
   loadDirectorDashboardData();
+ }
+ if (e.target.id === 'dir-sort') {
+  directorSort = e.target.value || 'time';
+  renderDirectorDashboard();
+ }
+ if (e.target.id === 'dir-prog-filter') {
+  directorProgramFilter = e.target.value || 'all';
+  renderDirectorDashboard();
  }
 });
 
