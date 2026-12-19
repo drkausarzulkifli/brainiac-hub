@@ -447,7 +447,7 @@ function renderDirectorWeekly(srv) {
   const dLeaves = weekLeaves.filter(l => dirLeaveOverlapsDate(l, d)).length;
   return `
    <tr>
-    <td><b>${formatPlannerDate(d)}</b></td>
+    <td><button type="button" class="text-btn" data-dir-jump-date="${esc(d)}"><b>${formatPlannerDate(d)}</b></button></td>
     <td>${ds.scheduled}</td>
     <td><span class="badge green">${ds.present}</span></td>
     <td><span class="badge ${ds.absent ? 'red' : ''}">${ds.absent}</span></td>
@@ -511,7 +511,7 @@ function renderDirectorMonthly(srv) {
 
   return `
    <tr>
-    <td><b>${esc(u.name)}</b><small style="display:block;color:var(--muted)">${esc(demoRoles[u.role] || u.role)}</small></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}"><b>${esc(u.name)}</b></button><small style="display:block;color:var(--muted)">${esc(demoRoles[u.role] || u.role)}</small></td>
     <td>${workRecs.length} hari</td>
     <td>${comp.late ? `<span class="badge red">${comp.late}</span>` : '0'}</td>
     <td>${comp.shortHours ? `<span class="badge amber">${comp.shortHours}</span>` : '0'}</td>
@@ -537,9 +537,16 @@ function renderDirectorMonthly(srv) {
   `;
  }).join('') : `<tr><td colspan="6" class="empty">Tiada permohonan MC atau cuti pada bulan ${esc(ym)}.</td></tr>`;
 
- const progRows = Object.values(stu.byMode).map(m => {
+ const progRows = Object.entries(stu.byMode).map(([modeKey, m]) => {
   const rate = m.scheduled ? Math.round((m.present / m.scheduled) * 100) : 0;
-  return `<tr><td><b>${esc(m.label)}</b></td><td>${m.scheduled}</td><td><span class="badge green">${m.present}</span></td><td><span class="badge ${m.absent ? 'red' : ''}">${m.absent}</span></td><td>${m.pending}</td><td>${rate}%</td></tr>`;
+  return `<tr>
+   <td><button type="button" class="text-btn" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="all"><b>${esc(m.label)}</b></button></td>
+   <td><button type="button" class="text-btn" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="all">${m.scheduled}</button></td>
+   <td><button type="button" class="text-btn" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="Hadir"><span class="badge green">${m.present}</span></button></td>
+   <td><button type="button" class="text-btn" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="Tidak hadir"><span class="badge ${m.absent ? 'red' : ''}">${m.absent}</span></button></td>
+   <td><button type="button" class="text-btn" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="Belum ditanda">${m.pending}</button></td>
+   <td>${rate}%</td>
+  </tr>`;
  }).join('');
 
  return `
@@ -634,4 +641,119 @@ document.addEventListener('click', e => {
   directorCache = null;
   loadDirectorDashboardData();
  }
+ if (b.dataset.dirJumpDate) {
+  directorDate = b.dataset.dirJumpDate;
+  directorMonth = directorDate.slice(0, 7);
+  directorTab = 'daily';
+  directorCache = null;
+  loadDirectorDashboardData();
+ }
+ if (b.dataset.dirProgDetail) {
+  openDirectorProgramDetail(b.dataset.dirProgDetail, b.dataset.dirStatus || 'all');
+ }
+ if (b.dataset.dirStaffDetail) {
+  openDirectorStaffDetail(b.dataset.dirStaffDetail);
+ }
 });
+
+function openDirectorProgramDetail(modeKey, statusFilter = 'all') {
+ const ym = directorCache?.month || directorMonth;
+ const progLabel = plannerPrograms[modeKey] || modeKey;
+ const bookings = plannerBookings()
+  .filter(b => b.date.startsWith(ym) && b.mode === modeKey)
+  .sort((a, b) => a.date.localeCompare(b.date) || String(a.time || '').localeCompare(String(b.time || '')));
+
+ const perStudent = new Map();
+ const entries = [];
+ for (const b of bookings) {
+  const ns = dirBookingNoteStatus(b);
+  for (const sid of (b.students || [])) {
+   const st = dirBookingStudentStatus(b, sid);
+   const name = plannerStudentName(sid);
+   if (!perStudent.has(sid)) perStudent.set(sid, { name, total: 0, present: 0, absent: 0, pending: 0 });
+   const ps = perStudent.get(sid);
+   ps.total++;
+   if (st === 'Hadir') ps.present++;
+   else if (st === 'Tidak hadir') ps.absent++;
+   else ps.pending++;
+   entries.push({ date: b.date, time: slotLabel(b.mode, b.time), staff: b.staff || '—', studentName: name, status: st, note: ns });
+  }
+ }
+
+ const filteredEntries = entries.filter(e => statusFilter === 'all' || e.status === statusFilter);
+ const studentRows = [...perStudent.values()]
+  .sort((a, b) => a.name.localeCompare(b.name))
+  .map(s => {
+   const rate = s.total ? Math.round((s.present / s.total) * 100) : 0;
+   return `<tr><td><b>${esc(s.name)}</b></td><td>${s.total}</td><td><span class="badge green">${s.present}</span></td><td><span class="badge ${s.absent ? 'red' : ''}">${s.absent}</span></td><td>${s.pending}</td><td>${rate}%</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty">Tiada rekod murid.</td></tr>';
+
+ const entryRows = filteredEntries.map(e => {
+  const cls = e.status === 'Hadir' ? 'green' : e.status === 'Tidak hadir' ? 'red' : 'amber';
+  return `<tr><td>${esc(e.date)}</td><td>${esc(e.time)}</td><td><b>${esc(e.studentName)}</b></td><td>${esc(e.staff)}</td><td><span class="badge ${cls}">${esc(e.status)}</span></td><td><span class="badge ${e.note.color}">${esc(e.note.label)}</span></td></tr>`;
+ }).join('') || '<tr><td colspan="6" class="empty">Tiada sesi sepadan.</td></tr>';
+
+ const filterTabs = [['all', 'Semua', entries.length], ['Hadir', 'Hadir', entries.filter(e => e.status === 'Hadir').length], ['Tidak hadir', 'Tidak Hadir', entries.filter(e => e.status === 'Tidak hadir').length], ['Belum ditanda', 'Belum Tanda', entries.filter(e => e.status === 'Belum ditanda').length]]
+  .map(([k, lbl, cnt]) => `<button type="button" class="tab ${statusFilter === k ? 'active' : ''}" data-dir-prog-detail="${esc(modeKey)}" data-dir-status="${esc(k)}">${lbl}<span>${cnt}</span></button>`).join('');
+
+ open(`${progLabel} · Butiran Bulanan (${ym})`, `
+  <div class="tabs" role="group" aria-label="Tapis status kehadiran">${filterTabs}</div>
+  <h3 style="margin:14px 0 8px">Ringkasan Mengikut Murid</h3>
+  <div class="hr-table-wrap"><table class="hr-table">
+   <thead><tr><th>Murid</th><th>Dijadualkan</th><th>Hadir</th><th>Tidak Hadir</th><th>Belum Tanda</th><th>Kadar</th></tr></thead>
+   <tbody>${studentRows}</tbody>
+  </table></div>
+  <h3 style="margin:18px 0 8px">Senarai Sesi (${filteredEntries.length})</h3>
+  <div class="hr-table-wrap"><table class="hr-table">
+   <thead><tr><th>Tarikh</th><th>Masa</th><th>Murid</th><th>Guru / Terapis</th><th>Kehadiran</th><th>Nota</th></tr></thead>
+   <tbody>${entryRows}</tbody>
+  </table></div>
+  <div class="dialog-actions"><button type="button" class="primary" data-cancel>Tutup</button></div>
+ `);
+}
+
+function openDirectorStaffDetail(userId) {
+ const srv = directorCache;
+ if (!srv) return;
+ const ym = srv.month || directorMonth;
+ const u = (srv.staff_users || []).find(x => x.id === userId);
+ if (!u) return;
+ const radius = Number(srv.settings?.geofence_radius_meters) || 100;
+ const recs = (srv.range_attendance || []).filter(r => r.user_id === userId && String(r.work_date || '').startsWith(ym));
+ const leaves = (srv.range_leaves || []).filter(l => l.user_id === userId && (String(l.start_date || '').startsWith(ym) || String(l.end_date || '').startsWith(ym)));
+
+ const attRows = recs.map(r => {
+  const dist = Number(r.distance_meters) || 0;
+  const outFence = r.status !== 'Cuti' && r.work_location !== 'Cuti' && dist > radius;
+  const isBad = String(r.status || '').startsWith('Lewat') || String(r.status || '').includes('Kurang Jam') || outFence || (r.device_type === 'Desktop' && u.role !== 'admin' && r.status !== 'Cuti');
+  const cls = r.status === 'Cuti' ? 'amber' : isBad ? 'red' : 'green';
+  return `<tr>
+   <td>${esc(r.work_date)}</td>
+   <td>${esc(dirFormatTimeMY(r.clock_in))}</td>
+   <td>${r.clock_out ? esc(dirFormatTimeMY(r.clock_out)) : '—'}</td>
+   <td>${esc(r.work_location || 'Pusat')} · ${esc(r.device_type || 'Mobile')} (${dist}m${outFence ? ' - LUAR' : ''})</td>
+   <td><span class="badge ${cls}">${esc(r.status || 'Hadir')}</span></td>
+  </tr>`;
+ }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod kehadiran pada bulan ini.</td></tr>';
+
+ const leaveRows = leaves.map(l => {
+  const cls = l.status === 'Approved' ? 'green' : l.status === 'Rejected' ? 'red' : 'amber';
+  return `<tr><td>${esc(dirLeaveLabel(l.leave_type))}</td><td>${esc(l.start_date)} → ${esc(l.end_date)}</td><td>${Number(l.days_count || 0)} hari</td><td>${esc(l.reason || '—')}</td><td><span class="badge ${cls}">${esc(l.status)}</span></td></tr>`;
+ }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod MC atau cuti pada bulan ini.</td></tr>';
+
+ open(`${u.name} · Rekod Bulanan (${ym})`, `
+  <p class="dialog-copy">${esc(demoRoles[u.role] || u.role)} · Had geofence: ${radius}m</p>
+  <h3 style="margin:12px 0 8px">Log Kehadiran &amp; Pematuhan (${recs.length} rekod)</h3>
+  <div class="hr-table-wrap"><table class="hr-table">
+   <thead><tr><th>Tarikh</th><th>Masuk</th><th>Keluar</th><th>Lokasi &amp; Jarak</th><th>Status</th></tr></thead>
+   <tbody>${attRows}</tbody>
+  </table></div>
+  <h3 style="margin:18px 0 8px">MC &amp; Cuti (${leaves.length})</h3>
+  <div class="hr-table-wrap"><table class="hr-table">
+   <thead><tr><th>Jenis</th><th>Tarikh</th><th>Bil. Hari</th><th>Sebab</th><th>Status</th></tr></thead>
+   <tbody>${leaveRows}</tbody>
+  </table></div>
+  <div class="dialog-actions"><button type="button" class="primary" data-cancel>Tutup</button></div>
+ `);
+}
+
