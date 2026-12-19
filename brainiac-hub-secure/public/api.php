@@ -108,6 +108,10 @@ if($method==='POST' && $action==='state') {
                 if(count($before[$key])!==count($next[$key])){$pdo->rollBack();fail(403,'Gunakan kalendar untuk mengurus sesi.');}
                 foreach($next[$key] as $r){$o=$old[(string)$r['id']]??null;$allowed=['attendance','status','replacement'];if(($o['programme']??'')==='EIP'?$u['role']==='teacher':$u['role']==='therapist')$allowed[]='note';$mask=array_flip($allowed);if(!$o||array_diff_key($r,$mask)!==array_diff_key($o,$mask)){$pdo->rollBack();fail(403,'Perubahan sesi ini tidak dibenarkan.');}}
             }
+            if(in_array($key,['assessments','progressReports'],true)&&$u['role']!=='admin'){
+                $nextIds=[];foreach($next[$key] as $r)$nextIds[(string)$r['id']]=true;
+                foreach($before[$key] as $r){if(!isset($nextIds[(string)$r['id']])){$pdo->rollBack();fail(403,'Hanya Admin boleh memadam rekod atau draf tersimpan.');}}
+            }
             $changes[]=$key;
         }
         $newRev=$currentRev+1;
@@ -210,6 +214,9 @@ if($method==='POST' && $action==='state') {
                 if(($oArr['programme']??'')==='EIP'?$u['role']==='teacher':$u['role']==='therapist')$allowed[]='note';
                 $mask=array_flip($allowed);
                 if(array_diff_key($rArr,$mask)!==array_diff_key($oArr,$mask)){$pdo->rollBack();fail(403,'Perubahan sesi ini tidak dibenarkan.');}
+            }
+            if(in_array($col,['assessments','progressReports'],true)&&$u['role']!=='admin'&&$ic!==null&&$in===null){
+                $pdo->rollBack();fail(403,'Hanya Admin boleh memadam rekod atau draf tersimpan.');
             }
             if(($ib===null&&$ic===null)||($ib!==null&&$ic!==null&&$eq($ib,$ic))){
                 if($in!==null)$mergedList[]=$in;
