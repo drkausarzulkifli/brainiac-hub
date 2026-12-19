@@ -930,6 +930,42 @@ if($method==='GET' && $action==='admin_security_alerts') {
     $activeLocks=(int)query('SELECT COUNT(*) FROM hub_rate WHERE attempts>8 AND expires>?',[time()])->fetchColumn();
     reply(['failed_logins_24h'=>$failed24h,'active_rate_locks'=>$activeLocks,'recent_failed_logins'=>$recent]);
 }
+if($method==='GET' && $action==='admin_director_summary') {
+    ensureHrTables();
+    $my=malaysiaNow();
+    $date=trim((string)($_GET['date']??$my['date']));
+    if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$date))$date=$my['date'];
+    $month=trim((string)($_GET['month']??substr($date,0,7)));
+    if(!preg_match('/^\d{4}-\d{2}$/',$month))$month=substr($date,0,7);
+
+    $ts=strtotime($date.' 12:00:00');
+    $dow=(int)date('N',$ts); // 1 (Mon) .. 7 (Sun)
+    $weekStart=date('Y-m-d',strtotime('-'.($dow-1).' days',$ts));
+    $weekEnd=date('Y-m-d',strtotime('+'.(7-$dow).' days',$ts));
+
+    $monthStart=$month.'-01';
+    $monthEnd=$month.'-'.date('t',strtotime($monthStart));
+    $rangeStart=min($weekStart,$monthStart);
+    $rangeEnd=max($weekEnd,$monthEnd);
+
+    $settings=query('SELECT center_name, geofence_radius_meters, shift_hours FROM hub_hr_settings WHERE id=1')->fetch();
+    $staffUsers=query("SELECT id, name, role, email FROM hub_users WHERE role IN ('admin','teacher') AND active=1 ORDER BY name")->fetchAll();
+    $dayAttendance=query('SELECT * FROM hub_staff_attendance WHERE work_date=? ORDER BY clock_in ASC',[$date])->fetchAll();
+    $rangeAttendance=query('SELECT * FROM hub_staff_attendance WHERE work_date>=? AND work_date<=? ORDER BY work_date DESC, clock_in ASC',[$rangeStart,$rangeEnd])->fetchAll();
+    $rangeLeaves=query('SELECT id, user_id, user_name, leave_type, start_date, end_date, days_count, reason, status, admin_notes, created_at FROM hub_staff_leaves WHERE start_date<=? AND end_date>=? ORDER BY start_date DESC',[$rangeEnd,$rangeStart])->fetchAll();
+
+    reply([
+        'date'=>$date,
+        'month'=>$month,
+        'week_start'=>$weekStart,
+        'week_end'=>$weekEnd,
+        'settings'=>$settings?:['geofence_radius_meters'=>100,'shift_hours'=>8.50],
+        'staff_users'=>$staffUsers,
+        'day_attendance'=>$dayAttendance,
+        'range_attendance'=>$rangeAttendance,
+        'range_leaves'=>$rangeLeaves
+    ]);
+}
 
 // Full Database Backup (Admin only)
 $backupTables=[
