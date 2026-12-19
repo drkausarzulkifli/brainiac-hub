@@ -511,14 +511,14 @@ function renderDirectorMonthly(srv) {
 
   return `
    <tr>
-    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}"><b>${esc(u.name)}</b></button><small style="display:block;color:var(--muted)">${esc(demoRoles[u.role] || u.role)}</small></td>
-    <td>${workRecs.length} hari</td>
-    <td>${comp.late ? `<span class="badge red">${comp.late}</span>` : '0'}</td>
-    <td>${comp.shortHours ? `<span class="badge amber">${comp.shortHours}</span>` : '0'}</td>
-    <td>${(comp.outOfFence + comp.desktopNonAdmin) ? `<span class="badge red">${comp.outOfFence + comp.desktopNonAdmin}</span>` : '0'}</td>
-    <td>${mcDays} hari</td>
-    <td>${annualDays} hari${pendingLeaves ? ` (${pendingLeaves} pending)` : ''}</td>
-    <td>${issues.length ? `<span class="badge red">${esc(issues.join(', '))}</span>` : '<span class="badge green">Patuh</span>'}</td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="all"><b>${esc(u.name)}</b></button><small style="display:block;color:var(--muted)">${esc(demoRoles[u.role] || u.role)}</small></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="all">${workRecs.length} hari</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="late">${comp.late ? `<span class="badge red">${comp.late}</span>` : '0'}</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="short">${comp.shortHours ? `<span class="badge amber">${comp.shortHours}</span>` : '0'}</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="fence">${(comp.outOfFence + comp.desktopNonAdmin) ? `<span class="badge red">${comp.outOfFence + comp.desktopNonAdmin}</span>` : '0'}</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="mc">${mcDays} hari</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="leave">${annualDays} hari${pendingLeaves ? ` (${pendingLeaves} pending)` : ''}</button></td>
+    <td><button type="button" class="text-btn" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="${issues.length ? 'issues' : 'all'}">${issues.length ? `<span class="badge red">${esc(issues.join(', '))}</span>` : '<span class="badge green">Patuh</span>'}</button></td>
    </tr>
   `;
  }).join('') : `<tr><td colspan="8" class="empty">Tiada rekod staf tetap.</td></tr>`;
@@ -652,7 +652,7 @@ document.addEventListener('click', e => {
   openDirectorProgramDetail(b.dataset.dirProgDetail, b.dataset.dirStatus || 'all');
  }
  if (b.dataset.dirStaffDetail) {
-  openDirectorStaffDetail(b.dataset.dirStaffDetail);
+  openDirectorStaffDetail(b.dataset.dirStaffDetail, b.dataset.dirStaffFilter || 'all');
  }
 });
 
@@ -712,43 +712,91 @@ function openDirectorProgramDetail(modeKey, statusFilter = 'all') {
  `);
 }
 
-function openDirectorStaffDetail(userId) {
+function openDirectorStaffDetail(userId, filter = 'all') {
  const srv = directorCache;
  if (!srv) return;
  const ym = srv.month || directorMonth;
  const u = (srv.staff_users || []).find(x => x.id === userId);
  if (!u) return;
  const radius = Number(srv.settings?.geofence_radius_meters) || 100;
+ const reqHours = Number(srv.settings?.shift_hours) || 8.5;
  const recs = (srv.range_attendance || []).filter(r => r.user_id === userId && String(r.work_date || '').startsWith(ym));
  const leaves = (srv.range_leaves || []).filter(l => l.user_id === userId && (String(l.start_date || '').startsWith(ym) || String(l.end_date || '').startsWith(ym)));
 
- const attRows = recs.map(r => {
+ const annotatedRecs = recs.map(r => {
+  const isLeave = r.status === 'Cuti' || r.work_location === 'Cuti';
   const dist = Number(r.distance_meters) || 0;
-  const outFence = r.status !== 'Cuti' && r.work_location !== 'Cuti' && dist > radius;
-  const isBad = String(r.status || '').startsWith('Lewat') || String(r.status || '').includes('Kurang Jam') || outFence || (r.device_type === 'Desktop' && u.role !== 'admin' && r.status !== 'Cuti');
-  const cls = r.status === 'Cuti' ? 'amber' : isBad ? 'red' : 'green';
+  const isLate = !isLeave && String(r.status || '').startsWith('Lewat');
+  const isShort = !isLeave && String(r.status || '').includes('Kurang Jam');
+  const outFence = !isLeave && dist > radius;
+  const isDesktop = !isLeave && r.device_type === 'Desktop' && u.role !== 'admin';
+  const hasIssue = isLate || isShort || outFence || isDesktop;
+  return { r, isLeave, dist, isLate, isShort, outFence, isDesktop, hasIssue };
+ });
+
+ const filteredRecs = annotatedRecs.filter(x => {
+  if (filter === 'issues') return x.hasIssue;
+  if (filter === 'late') return x.isLate;
+  if (filter === 'short') return x.isShort;
+  if (filter === 'fence') return x.outFence || x.isDesktop;
+  if (filter === 'mc' || filter === 'leave') return false;
+  return true;
+ });
+
+ const filteredLeaves = leaves.filter(l => {
+  if (filter === 'mc') return l.leave_type === 'medical' || l.leave_type === 'hospitalisation';
+  if (filter === 'leave') return l.leave_type === 'annual' || l.leave_type === 'maternity';
+  return true;
+ });
+
+ const fmtDur = mins => {
+  const m = Number(mins) || 0;
+  if (!m) return '—';
+  const h = Math.floor(m / 60), rem = m % 60;
+  return `${h}j ${rem}m`;
+ };
+
+ const attRows = filteredRecs.map(({ r, isLeave, dist, outFence, isDesktop, hasIssue }) => {
+  const cls = isLeave ? 'amber' : hasIssue ? 'red' : 'green';
+  const flags = [];
+  if (outFence) flags.push('LUAR GEOFENCE');
+  if (isDesktop) flags.push('DESKTOP');
+  const extra = [r.adjustment_reason ? 'Pelarasan: ' + r.adjustment_reason : '', r.note || ''].filter(Boolean).join(' · ');
   return `<tr>
    <td>${esc(r.work_date)}</td>
    <td>${esc(dirFormatTimeMY(r.clock_in))}</td>
-   <td>${r.clock_out ? esc(dirFormatTimeMY(r.clock_out)) : '—'}</td>
-   <td>${esc(r.work_location || 'Pusat')} · ${esc(r.device_type || 'Mobile')} (${dist}m${outFence ? ' - LUAR' : ''})</td>
+   <td>${r.clock_out ? esc(dirFormatTimeMY(r.clock_out)) : '—'}<small style="display:block;color:var(--muted)">${esc(fmtDur(r.duration_minutes))}</small></td>
+   <td>${esc(r.work_location || 'Pusat')} · ${esc(r.device_type || 'Mobile')} (${dist}m${flags.length ? ' - ' + flags.join(', ') : ''})${extra ? `<small style="display:block;color:var(--muted)">${esc(extra)}</small>` : ''}</td>
    <td><span class="badge ${cls}">${esc(r.status || 'Hadir')}</span></td>
   </tr>`;
- }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod kehadiran pada bulan ini.</td></tr>';
+ }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod kehadiran sepadan.</td></tr>';
 
- const leaveRows = leaves.map(l => {
+ const leaveRows = filteredLeaves.map(l => {
   const cls = l.status === 'Approved' ? 'green' : l.status === 'Rejected' ? 'red' : 'amber';
   return `<tr><td>${esc(dirLeaveLabel(l.leave_type))}</td><td>${esc(l.start_date)} → ${esc(l.end_date)}</td><td>${Number(l.days_count || 0)} hari</td><td>${esc(l.reason || '—')}</td><td><span class="badge ${cls}">${esc(l.status)}</span></td></tr>`;
- }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod MC atau cuti pada bulan ini.</td></tr>';
+ }).join('') || '<tr><td colspan="5" class="empty">Tiada rekod MC atau cuti sepadan.</td></tr>';
+
+ const tabs = [
+  ['all', 'Semua', recs.length],
+  ['issues', 'Isu Pematuhan', annotatedRecs.filter(x => x.hasIssue).length],
+  ['late', 'Lewat', annotatedRecs.filter(x => x.isLate).length],
+  ['short', 'Kurang Jam', annotatedRecs.filter(x => x.isShort).length],
+  ['fence', 'Luar Geofence/PC', annotatedRecs.filter(x => x.outFence || x.isDesktop).length],
+  ['mc', 'MC / Hosp', leaves.filter(l => l.leave_type === 'medical' || l.leave_type === 'hospitalisation').length],
+  ['leave', 'Cuti', leaves.filter(l => l.leave_type === 'annual' || l.leave_type === 'maternity').length]
+ ].map(([k, lbl, cnt]) => `<button type="button" class="tab ${filter === k ? 'active' : ''}" data-dir-staff-detail="${esc(u.id)}" data-dir-staff-filter="${k}">${lbl}<span>${cnt}</span></button>`).join('');
 
  open(`${u.name} · Rekod Bulanan (${ym})`, `
-  <p class="dialog-copy">${esc(demoRoles[u.role] || u.role)} · Had geofence: ${radius}m</p>
-  <h3 style="margin:12px 0 8px">Log Kehadiran &amp; Pematuhan (${recs.length} rekod)</h3>
-  <div class="hr-table-wrap"><table class="hr-table">
-   <thead><tr><th>Tarikh</th><th>Masuk</th><th>Keluar</th><th>Lokasi &amp; Jarak</th><th>Status</th></tr></thead>
-   <tbody>${attRows}</tbody>
-  </table></div>
-  <h3 style="margin:18px 0 8px">MC &amp; Cuti (${leaves.length})</h3>
+  <p class="dialog-copy">${esc(demoRoles[u.role] || u.role)} · Syif: ${reqHours} jam · Had geofence: ${radius}m</p>
+  <div class="tabs" role="group" aria-label="Tapis rekod staf">${tabs}</div>
+  ${(filter !== 'mc' && filter !== 'leave') ? `
+   <h3 style="margin:12px 0 8px">Log Kehadiran &amp; Pematuhan (${filteredRecs.length})</h3>
+   <div class="hr-table-wrap"><table class="hr-table">
+    <thead><tr><th>Tarikh</th><th>Masuk</th><th>Keluar &amp; Tempoh</th><th>Lokasi, Jarak &amp; Catatan</th><th>Status</th></tr></thead>
+    <tbody>${attRows}</tbody>
+   </table></div>
+  ` : ''}
+  <h3 style="margin:18px 0 8px">MC &amp; Cuti (${filteredLeaves.length})</h3>
   <div class="hr-table-wrap"><table class="hr-table">
    <thead><tr><th>Jenis</th><th>Tarikh</th><th>Bil. Hari</th><th>Sebab</th><th>Status</th></tr></thead>
    <tbody>${leaveRows}</tbody>
