@@ -1,5 +1,5 @@
 // Client-side .docx / .txt importer for Beruntung Brainiac Progress Reports (OT & ST).
-// Reuses unzipDocxEntry, extractDocxParagraphs, parseFlexibleDate, and matchRosterPerson from assessment-import.js.
+// Supports both explicit Goal/Baseline/Current reports and clinical SOAP-style reports (Subjective / Objective / Impression / Recommendations).
 
 function detectProgressDiscipline(text) {
  const lower = String(text || '').toLowerCase();
@@ -13,29 +13,48 @@ function detectProgressDiscipline(text) {
  return otScore > stScore ? 'ot' : 'st';
 }
 
+function isKnownDomainHeader(line) {
+ const s = String(line || '').trim();
+ if (!s || s.length > 80 || /[.!?]$/.test(s) || s.includes(':')) return false;
+ return /^(?:activities\s*of\s*daily\s*living(?:\s*\(adl\))?|adl|gross\s*motor(?:\s*skills)?|fine\s*motor(?:\s*skills)?|cognitive(?:\s*skills)?|social\s*communication(?:\s*skills)?|communication(?:\s*&\s*language)?(?:\s*skills)?|sensory\s*processing|behavioral\s*observation(?:\s*(?:and|&)\s*participation)?|behavioural\s*observation(?:\s*(?:and|&)\s*participation)?|personal[\s-]*social(?:\s*skills)?|play\s*skills?|preverbal(?:\s*skills)?|receptive\s*language(?:\s*skills)?|expressive\s*language(?:\s*skills)?|oral[\s-]*motor(?:\s*skills)?|self[\s-]*care|visual[\s-]*motor(?:\s*skills)?|attention(?:\s*(?:and|&)\s*concentration)?)$/i.test(s);
+}
+
+function isSubTopicHeader(line) {
+ const s = String(line || '').trim();
+ if (!s || s.length > 40 || /[.!?,]$/.test(s) || s.includes(':')) return false;
+ return /^(?:dressing|toileting|feeding|eating|personal\s*hygiene|bathing|grooming|sleep|play|handwriting|bilateral\s*coordination)$/i.test(s);
+}
+
 function parseProgressGoalsBlock(lines) {
  const goals = [];
  let cur = null;
  let activeField = '';
+ let hasExplicitLabels = false;
+
+ const newId = () => (typeof crypto !== 'undefined' && crypto.randomUUID)
+  ? crypto.randomUUID()
+  : ('g-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
+
  const pushGoal = () => {
   if (!cur) return;
   const hasContent = cur.domain || cur.target || cur.baseline || cur.current;
   if (hasContent) {
    goals.push({
-    id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('g-' + Date.now() + '-' + goals.length),
+    id: newId(),
     domain: cur.domain.trim(),
     target: cur.target.trim(),
     baseline: cur.baseline.trim(),
-    current: cur.current.trim()
+    current: cur.current.trim(),
+    _explicit: cur._explicit
    });
   }
  };
 
  const domainHeaderRe = /^(?:(?:\d+\s*[.)]|matlamat\s*\d+|goal\s*\d+)\s*[:.-]?\s*)(.+)$/i;
- const targetRe = /^(?:goal|goals?\s*targeted|matlamat(?:\s*disasarkan)?|target|sasaran)\s*[:\-]\s*(.*)$/i;
- const baselineRe = /^(?:baseline|asas|tahap\s*asal)\s*[:\-]\s*(.*)$/i;
- const currentRe = /^(?:current\s*status|status\s*semasa|perkembangan\s*semasa|progress)\s*[:\-]\s*(.*)$/i;
- const domainLabelRe = /^(?:domain|kemahiran|skill|area)\s*[:\-]\s*(.*)$/i;
+ const targetRe = /^(?:goal|goals?\s*targeted|matlamat(?:\s*disasarkan)?|target|sasaran)\s*[:\-]+\s*(.*)$/i;
+ const baselineRe = /^(?:baseline|asas|tahap\s*asal)\s*[:\-]+\s*(.*)$/i;
+ const currentRe = /^(?:current\s*status|status\s*semasa|perkembangan\s*semasa|progress)\s*[:\-]+\s*(.*)$/i;
+ const domainLabelRe = /^(?:domain|kemahiran|skill|area)\s*[:\-]+\s*(.*)$/i;
 
  for (const raw of lines) {
   const line = String(raw || '').trim();
@@ -43,52 +62,81 @@ function parseProgressGoalsBlock(lines) {
 
   let m;
   if ((m = line.match(domainLabelRe))) {
+   hasExplicitLabels = true;
    if (cur && (cur.target || cur.baseline || cur.current)) { pushGoal(); cur = null; }
-   if (!cur) cur = { domain: '', target: '', baseline: '', current: '' };
+   if (!cur) cur = { domain: '', target: '', baseline: '', current: '', _explicit: true };
    cur.domain = m[1].trim();
    activeField = 'target';
    continue;
   }
   if ((m = line.match(targetRe))) {
-   if (!cur) cur = { domain: '', target: '', baseline: '', current: '' };
+   hasExplicitLabels = true;
+   if (!cur) cur = { domain: '', target: '', baseline: '', current: '', _explicit: true };
+   cur._explicit = true;
    cur.target = (cur.target ? cur.target + '\n' : '') + m[1].trim();
    activeField = 'target';
    continue;
   }
   if ((m = line.match(baselineRe))) {
-   if (!cur) cur = { domain: '', target: '', baseline: '', current: '' };
+   hasExplicitLabels = true;
+   if (!cur) cur = { domain: '', target: '', baseline: '', current: '', _explicit: true };
+   cur._explicit = true;
    cur.baseline = (cur.baseline ? cur.baseline + '\n' : '') + m[1].trim();
    activeField = 'baseline';
    continue;
   }
   if ((m = line.match(currentRe))) {
-   if (!cur) cur = { domain: '', target: '', baseline: '', current: '' };
+   hasExplicitLabels = true;
+   if (!cur) cur = { domain: '', target: '', baseline: '', current: '', _explicit: true };
+   cur._explicit = true;
    cur.current = (cur.current ? cur.current + '\n' : '') + m[1].trim();
    activeField = 'current';
    continue;
   }
+
+  if (isKnownDomainHeader(line)) {
+   pushGoal();
+   cur = { domain: line, target: '', baseline: '', current: '', _explicit: false };
+   activeField = 'current';
+   continue;
+  }
+
   if ((m = line.match(domainHeaderRe)) && m[1].length <= 120) {
    pushGoal();
-   cur = { domain: m[1].trim(), target: '', baseline: '', current: '' };
-   activeField = 'target';
+   cur = { domain: m[1].trim(), target: '', baseline: '', current: '', _explicit: false };
+   activeField = hasExplicitLabels ? 'target' : 'current';
    continue;
   }
 
   if (!cur) {
-   if (line.length <= 100 && !/[.!?]$/.test(line)) {
-    cur = { domain: line, target: '', baseline: '', current: '' };
-    activeField = 'target';
+   if (line.length <= 80 && !/[.!?]$/.test(line) && !line.includes(':')) {
+    cur = { domain: line, target: '', baseline: '', current: '', _explicit: false };
+    activeField = 'current';
    } else {
-    cur = { domain: 'Matlamat Utama', target: line, baseline: '', current: '' };
-    activeField = 'target';
+    cur = { domain: 'Clinical Observations', target: '', baseline: '', current: line, _explicit: false };
+    activeField = 'current';
    }
-  } else {
-   const f = activeField || 'current';
-   cur[f] = (cur[f] ? cur[f] + '\n' : '') + line;
+   continue;
   }
+
+  if (isSubTopicHeader(line)) {
+   const f = activeField || 'current';
+   cur[f] = (cur[f] ? cur[f] + '\n' : '') + `[${line}]`;
+   continue;
+  }
+
+  const f = activeField || 'current';
+  cur[f] = (cur[f] ? cur[f] + '\n' : '') + line;
  }
  pushGoal();
- return goals;
+
+ return goals.map(g => {
+  const domain = g.domain || 'Clinical Observations';
+  const target = g.target || (g._explicit ? '' : `Targeted goal for ${domain}`);
+  const baseline = g.baseline || (g._explicit ? '' : 'As per initial / previous session observation');
+  const current = g.current;
+  return { id: g.id, domain, target, baseline, current };
+ });
 }
 
 function parseProgressDocument(paragraphs, fileName = '') {
@@ -120,21 +168,21 @@ function parseProgressDocument(paragraphs, fileName = '') {
  let summarySubSection = 'summary';
 
  const headingMatchers = [
-  ['background', /^(?:\d+\s*[.)]?\s*)?(?:background\s*information|latar\s*belakang|history)\b/i],
-  ['goals', /^(?:\d+\s*[.)]?\s*)?(?:goals?\s*targeted(?:\s*,?\s*baseline(?:\s*(?:&|and)\s*current\s*status)?)?|matlamat(?:\s*,?\s*baseline)?(?:\s*(?:&|dan)\s*status\s*semasa)?|objectives?\s*(?:&|and)\s*progress)\b/i],
-  ['summary', /^(?:\d+\s*[.)]?\s*)?(?:summary\s*(?:&|and)\s*recommendations?|rumusan\s*(?:&|dan)\s*cadangan|summary|rumusan\s*perkembangan)\b/i],
-  ['recommendations', /^(?:\d+\s*[.)]?\s*)?(?:recommendations?|cadangan(?:\s*(?:&|dan)\s*pelan\s*susulan)?|follow[\s-]*up\s*plan)\b/i],
+  ['background', /^(?:\d+\s*[.)]?\s*)?(?:subjective|background\s*information|background\s*history|latar\s*belakang|history)\b/i],
+  ['goals', /^(?:\d+\s*[.)]?\s*)?(?:objective|goals?\s*targeted(?:\s*,?\s*baseline(?:\s*(?:&|and)\s*current\s*status)?)?|matlamat(?:\s*,?\s*baseline)?(?:\s*(?:&|dan)\s*status\s*semasa)?|objectives?\s*(?:&|and)\s*progress)\b/i],
+  ['summary', /^(?:\d+\s*[.)]?\s*)?(?:overall\s*clinical\s*impression|clinical\s*impression|summary\s*(?:&|and)\s*recommendations?|rumusan\s*(?:&|dan)\s*cadangan|summary|rumusan\s*perkembangan|prognosis)\b/i],
+  ['recommendations', /^(?:\d+\s*[.)]?\s*)?(?:(?:occupational|speech)(?:\s*therapy)?\s*recommendations?|recommendations?|home\s*program(?:\s*(?:&|and)\s*caregiver\s*education)?|cadangan(?:\s*(?:&|dan)\s*pelan\s*susulan)?|follow[\s-]*up\s*plan)\b/i],
   ['reporter', /^(?:\d+\s*[.)]?\s*)?(?:reported\s*by|dilaporkan\s*oleh|prepared\s*by|disediakan\s*oleh)\b/i]
  ];
 
  const metaMatchers = [
-  ['studentName', /^(?:name\s*of\s*client|client(?:'s)?\s*name|student\s*name|nama\s*(?:murid|pelajar|klien)|name)\s*[:\-]\s*(.+)$/i],
-  ['diagnosis', /^(?:diagnosis(?:\s*\/\s*referral\s*status)?|referral\s*status|status\s*rujukan)\s*[:\-]\s*(.+)$/i],
-  ['dob', /^(?:date\s*of\s*birth|dob|tarikh\s*lahir)\s*[:\-]\s*(.+)$/i],
-  ['date', /^(?:report\s*date|date\s*of\s*report|tarikh\s*laporan|date)\s*[:\-]\s*(.+)$/i],
-  ['therapistName', /^(?:assigned\s*therapist(?:\s*\/\s*reporter)?|therapist|reporter|terapis(?:\s*\/\s*pelapor)?|name\s*of\s*therapist)\s*[:\-]\s*(.+)$/i],
-  ['registration', /^(?:registration(?:\s*no\.?)?|no\.?\s*pendaftaran(?:\s*profesional)?|mahpc|reg\.?\s*no\.?)\s*[:\-]\s*(.+)$/i],
-  ['phone', /^(?:tel\.?|telephone|phone|telefon|no\.?\s*tel)\s*[:\-]\s*(.+)$/i]
+  ['studentName', /^(?:name\s*of\s*client|client(?:'s)?\s*name|student\s*name|child(?:'s)?\s*name|nama\s*(?:murid|pelajar|klien|anak)|name)\s*[:\-]+\s*(.+)$/i],
+  ['diagnosis', /^(?:diagnosis(?:\s*\/\s*referral\s*status)?|referral\s*status|status\s*rujukan)\s*[:\-]+\s*(.+)$/i],
+  ['dob', /^(?:date\s*of\s*birth|dob|tarikh\s*lahir)\s*[:\-]+\s*(.+)$/i],
+  ['date', /^(?:report\s*date|date\s*of\s*report|tarikh\s*laporan|date)\s*[:\-]+\s*(.+)$/i],
+  ['therapistName', /^(?:assigned\s*therapist(?:\s*\/\s*reporter)?|therapist|reporter|terapis(?:\s*\/\s*pelapor)?|name\s*of\s*therapist)\s*[:\-]+\s*(.+)$/i],
+  ['registration', /^(?:registration(?:\s*no\.?)?|no\.?\s*pendaftaran(?:\s*profesional)?|mahpc|reg\.?\s*no\.?)\s*[:\-]+\s*(.+)$/i],
+  ['phone', /^(?:tel\.?|telephone|phone|telefon|no\.?\s*tel)\s*[:\-]+\s*(.+)$/i]
  ];
 
  const fallbackYear = new Date().getFullYear();
@@ -146,12 +194,29 @@ function parseProgressDocument(paragraphs, fileName = '') {
   }
 
   let m;
-  if ((m = line.match(/^(?:receptive\s*language(?:\s*skills)?|tahap\s*bahasa\s*reseptif)\s*[:\-]\s*(.+)$/i))) {
+  if ((m = line.match(/^(?:receptive\s*language(?:\s*skills)?|tahap\s*bahasa\s*reseptif)\s*[:\-]+\s*(.+)$/i))) {
    receptiveLevel = m[1].trim();
    continue;
   }
-  if ((m = line.match(/^(?:expressive\s*language(?:\s*skills)?|tahap\s*bahasa\s*ekspresif)\s*[:\-]\s*(.+)$/i))) {
+  if ((m = line.match(/^(?:expressive\s*language(?:\s*skills)?|tahap\s*bahasa\s*ekspresif)\s*[:\-]+\s*(.+)$/i))) {
    expressiveLevel = m[1].trim();
+   continue;
+  }
+
+  // Handle "Seen by Occupational Therapist (Syazwan)" or "Seen by Speech Therapist (Name)"
+  if (!currentSection && (m = line.match(/^seen\s*by\s+(?:occupational|speech)?\s*therapist(?:\s*\(([^)]+)\))?/i))) {
+   if (m[1]) meta.therapistName = meta.therapistName || m[1].trim();
+   continue;
+  }
+
+  // Handle standalone top date line like "12/12/2026 @ 9am"
+  if (!currentSection && !meta.date && (m = line.match(/^(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})(?:\s*[@,]\s*.+)?$/))) {
+   meta.date = m[1].trim();
+   continue;
+  }
+
+  // Skip standalone "Age:- 3 years" in header metadata (age is calculated from DOB + report date)
+  if (!currentSection && /^age\s*[:\-]+/i.test(line)) {
    continue;
   }
 
@@ -160,6 +225,9 @@ function parseProgressDocument(paragraphs, fileName = '') {
    if (re.test(line) && line.length < 110) {
     currentSection = secKey;
     if (secKey === 'summary') summarySubSection = 'summary';
+    if (secKey === 'recommendations' && /home\s*program/i.test(line)) {
+     sections.recommendations.push('Home Program & Caregiver Education:');
+    }
     const colonMatch = line.match(/^[^:]+:\s*(.+)$/);
     if (colonMatch && colonMatch[1].trim()) sections[secKey].push(colonMatch[1].trim());
     matchedSection = true;
@@ -178,15 +246,14 @@ function parseProgressDocument(paragraphs, fileName = '') {
     }
    }
    if (matchedMeta) continue;
-   // Unheaded prose before any section goes to background
-   if (line.length > 40) sections.background.push(line);
+   sections.background.push(line);
    continue;
   }
 
   if (currentSection === 'summary') {
    if (/^(?:recommendations?|cadangan)\s*[:\-]/i.test(line)) {
     summarySubSection = 'recommendations';
-    const rest = line.replace(/^(?:recommendations?|cadangan)\s*[:\-]\s*/i, '').trim();
+    const rest = line.replace(/^(?:recommendations?|cadangan)\s*[:\-]+\s*/i, '').trim();
     if (rest) sections.recommendations.push(rest);
     continue;
    }
@@ -205,16 +272,23 @@ function parseProgressDocument(paragraphs, fileName = '') {
   }
  }
 
- const parseDateFn=raw=>{
-  if(typeof parseFlexibleDate==='function')return parseFlexibleDate(raw,fallbackYear);
-  const s=String(raw||'').trim();
-  let dm=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
-  if(dm)return `${dm[1]}-${dm[2].padStart(2,'0')}-${dm[3].padStart(2,'0')}`;
-  dm=s.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
-  if(dm)return `${dm[3].length===2?'20'+dm[3]:dm[3]}-${dm[2].padStart(2,'0')}-${dm[1].padStart(2,'0')}`;
+ const parseDateFn = raw => {
+  if (typeof parseFlexibleDate === 'function') return parseFlexibleDate(raw, fallbackYear);
+  const s = String(raw || '').trim();
+  let dm = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (dm) return `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}`;
+  dm = s.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+  if (dm) return `${dm[3].length === 2 ? '20' + dm[3] : dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
   return '';
  };
- const parsedDate = parseDateFn(meta.date) || (typeof malaysiaToday === 'function' ? malaysiaToday() : new Date().toISOString().slice(0, 10));
+
+ let parsedDate = parseDateFn(meta.date);
+ if (!parsedDate && fileName) {
+  const fm = fileName.match(/(\d{2})(\d{2})(20\d{2})/);
+  if (fm) parsedDate = `${fm[3]}-${fm[2]}-${fm[1]}`;
+ }
+ if (!parsedDate) parsedDate = typeof malaysiaToday === 'function' ? malaysiaToday() : new Date().toISOString().slice(0, 10);
+
  const parsedDob = parseDateFn(meta.dob);
  const goals = parseProgressGoalsBlock(sections.goals);
 
@@ -273,6 +347,11 @@ async function importProgressFile(file) {
    ? (matchRosterPerson(roleStaff, parsed.importedTherapistName) || matchRosterPerson(staffAll, parsed.importedTherapistName))
    : null;
 
+  let resolvedDob = parsed.dob;
+  if (!resolvedDob && matchedStudent && typeof studentBirthDate === 'function') {
+   resolvedDob = studentBirthDate(matchedStudent) || '';
+  }
+
   const notices = [];
   notices.push(`Disiplin dikesan: ${parsed.discipline === 'ot' ? 'Occupational Therapy (OT)' : 'Speech Therapy (ST)'}.`);
   if (!matchedStudent && parsed.importedStudentName) notices.push(`Murid diimport: "${parsed.importedStudentName}" (sila pilih murid daripada senarai).`);
@@ -280,6 +359,7 @@ async function importProgressFile(file) {
 
   progressActive = {
    ...parsed,
+   dob: resolvedDob,
    id: 'progress-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now()),
    studentId: matchedStudent ? matchedStudent.id : '',
    studentName: matchedStudent ? matchedStudent.name : (parsed.importedStudentName || ''),
