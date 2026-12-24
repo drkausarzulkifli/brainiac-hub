@@ -1748,6 +1748,7 @@ function updatePayrollProfilePreview(){
   const grossTotal=basic+fixAllow+travAllow;
   const totDed=c.epf_employee+c.socso_employee+c.eis_employee+pcb+otherTot;
   const net=grossTotal-totDed;
+  const orpDaily=(basic+fixAllow)/26;
   box.innerHTML=`
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-weight:700;color:#0d6955">
       <span>Pratinjau Kiraan Mengikut Jadual KWSP &amp; PERKESO 2026</span>
@@ -1755,6 +1756,7 @@ function updatePayrollProfilePreview(){
     </div>
     <div class="payroll-preview-grid">
       <div>Asas Statutori (Asas + Tetap): <b>${formatRM(c.gross)}</b></div>
+      <div>Kadar ORP Sehari (÷26): <b>${formatRM(orpDaily)} / hari</b></div>
       <div>Pendapatan Kasar (+ Perjalanan): <b>${formatRM(grossTotal)}</b></div>
       <div>KWSP Pekerja / Majikan: <b>${formatRM(c.epf_employee)} / ${formatRM(c.epf_employer)}</b></div>
       <div>PERKESO Pekerja / Majikan: <b>${formatRM(c.socso_employee)} / ${formatRM(c.socso_employer)}</b></div>
@@ -1956,6 +1958,8 @@ async function downloadPayslipPdf(slip){
 
     rowLine(leftX,yLeft,'Gaji Asas (Basic Salary)',formatRM(slip.basic_salary));yLeft+=6;
     if(Number(slip.fixed_allowance)>0){rowLine(leftX,yLeft,'Elaun Tetap Berkanun',formatRM(slip.fixed_allowance));yLeft+=6;}
+    const ul=details.unpaid_leave||{};
+    if(Number(ul.deduction)>0){rowLine(leftX,yLeft,`Cuti Tanpa Gaji (${Number(ul.days)}h x ${formatRM(ul.orp)} [÷26])`,'-'+formatRM(ul.deduction));yLeft+=6;}
     if(Number(slip.travelling_allowance)>0){rowLine(leftX,yLeft,'Elaun Perjalanan (Travelling)',formatRM(slip.travelling_allowance));yLeft+=6;}
     if(Number(slip.medical_claims)>0){rowLine(leftX,yLeft,'Bayaran Balik Tuntutan Perubatan',formatRM(slip.medical_claims));yLeft+=6;}
 
@@ -2076,6 +2080,11 @@ function openPayslipModal(slipId){
               <b>${formatRM(slip.fixed_allowance)}</b>
             </div>
           `:''}
+          ${(()=>{const ul=details.unpaid_leave||{};return Number(ul.deduction)>0?`
+            <div class="payslip-row" style="color:var(--red)">
+              <span>Cuti Tanpa Gaji (${Number(ul.days)} hari × ${formatRM(ul.orp)}/hari)<small style="display:block;font-size:10px;color:var(--muted)">Seksyen 60I Akta Kerja 1955 (Gaji ÷ 26)</small></span>
+              <b>-${formatRM(ul.deduction)}</b>
+            </div>`:'';})()}
           ${Number(slip.travelling_allowance)>0?`
             <div class="payslip-row">
               <span>Elaun Perjalanan (Travelling)<small style="display:block;font-size:10px;color:var(--muted)">Dikecualikan KWSP, PERKESO &amp; SIP</small></span>
@@ -2176,13 +2185,51 @@ function openPayslipModal(slipId){
 function openProcessPayrollDialog(){
   const ym=selectedPayrollMonth;
   const pendingClaims=adminPayrollDataState.approvedClaims||[];
+  const users=adminPayrollDataState.users||[];
+  const profiles=adminPayrollDataState.profiles||[];
+  const existingSlips=(adminPayrollDataState.payslips||[]).filter(s=>s.year_month===ym);
+
+  const staffRows=users.map(u=>{
+    const prof=profiles.find(p=>p.user_id===u.id)||{};
+    const monthlyWages=Math.max(0,Number(prof.basic_salary||0)+Number(prof.fixed_allowance||0));
+    const orp=monthlyWages>0?(monthlyWages/26):0;
+    const prevSlip=existingSlips.find(s=>s.user_id===u.id);
+    let prevDays=0;
+    if(prevSlip){
+      try{
+        const det=typeof prevSlip.details_json==='string'?JSON.parse(prevSlip.details_json||'{}'):(prevSlip.details_json||{});
+        prevDays=Number(det.unpaid_leave?.days||0)||0;
+      }catch{}
+    }
+    const prevDed=prevDays>0?Math.min(monthlyWages,Math.round((orp*prevDays)*100)/100):0;
+    return `
+      <tr>
+        <td><b>${esc(u.name)}</b><small style="display:block;color:var(--muted)">Gaji+Elaun Tetap: ${formatRM(monthlyWages)} · ORP: ${formatRM(orp)}/hari</small></td>
+        <td style="width:110px">
+          <input type="number" class="unpaid-leave-days-input" data-user-id="${esc(u.id)}" data-monthly-wages="${monthlyWages.toFixed(2)}" step="0.5" min="0" max="31" value="${prevDays>0?prevDays:''}" placeholder="0" aria-label="Hari cuti tanpa gaji ${esc(u.name)}" style="width:90px;padding:6px 8px">
+        </td>
+        <td class="unpaid-leave-rm" data-user-id="${esc(u.id)}" style="color:${prevDed>0?'var(--red)':'var(--muted)'};font-weight:700;white-space:nowrap">${prevDed>0?'-'+formatRM(prevDed):'RM 0.00'}</td>
+      </tr>
+    `;
+  }).join('');
+
   open(`Proses Penggajian — ${formatMyMonthYear(ym)}`,`
     <p class="dialog-copy">Sistem akan menjana slip gaji bagi semua staf tetap aktif (Guru & Admin) untuk bulan <strong>${formatMyMonthYear(ym)}</strong>:</p>
-    <ul style="font-size:12px;color:var(--ink);line-height:1.6;margin:0 0 14px;padding-left:18px">
+    <ul style="font-size:12px;color:var(--ink);line-height:1.6;margin:0 0 12px;padding-left:18px">
       <li>Mengira Gaji Asas, Elaun Tetap serta potongan Jadual Ketiga KWSP, PERKESO (+ LINDUNG 24 Jam), SIP (EIS), PCB &amp; potongan lain-lain.</li>
       <li>Memasukkan <strong>${pendingClaims.length} tuntutan perubatan</strong> yang telah diluluskan ke dalam slip gaji 27hb.</li>
       <li>Jika bulan ini pernah diproses, slip akan dikemas kini tanpa menghilangkan tuntutan perubatan bulan tersebut.</li>
     </ul>
+    <div style="margin:12px 0 14px;border:1px solid var(--line);border-radius:10px;padding:12px;background:#f8faf9">
+      <div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:4px">Cuti Tanpa Gaji (Unpaid Leave — Seksyen 60I Akta Kerja 1955)</div>
+      <p style="font-size:11px;color:var(--muted);margin:0 0 10px">Masukkan bilangan hari cuti tanpa gaji (cth: 1 atau 0.5). Sistem mengira potongan secara automatik: <b>(Gaji Asas + Elaun Tetap) ÷ 26 × Hari</b> dan melaraskan caruman statutori.</p>
+      <div class="hr-table-wrap" style="max-height:240px;overflow-y:auto">
+        <table class="hr-table">
+          <thead><tr><th>Staf &amp; Kadar ORP</th><th>Hari</th><th>Potongan (RM)</th></tr></thead>
+          <tbody>${staffRows||'<tr><td colspan="3" class="empty">Tiada staf aktif.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
     <div class="dialog-actions">
       <button class="secondary" type="button" data-cancel>Batal</button>
       <button class="primary" type="button" id="btn-confirm-process-payroll" style="background:#0d6955">${icon('check')} Sahkan & Jana Slip Gaji</button>
@@ -2289,7 +2336,13 @@ document.addEventListener('click',async e=>{
   if(b.id==='btn-confirm-process-payroll'){
     b.disabled=true;
     try{
-      const res=await api('admin_payroll_run_process',{year_month:selectedPayrollMonth});
+      const unpaidLeaveDays={};
+      document.querySelectorAll('.unpaid-leave-days-input').forEach(inp=>{
+        const uid=inp.dataset.userId;
+        const days=Math.min(31,Math.max(0,Number(inp.value||0)||0));
+        if(uid&&days>0)unpaidLeaveDays[uid]=days;
+      });
+      const res=await api('admin_payroll_run_process',{year_month:selectedPayrollMonth,unpaid_leave_days:unpaidLeaveDays});
       dialog.close();
       notify(res.message||'Penggajian berjaya diproses.');
       await payrollWorkspace();
@@ -2585,3 +2638,19 @@ document.addEventListener('submit',async e=>{
     }
   }
 });
+
+document.addEventListener('input',(e)=>{
+  const input=e.target.closest('.unpaid-leave-days-input');
+  if(!input)return;
+  const uid=input.dataset.userId;
+  const wages=Number(input.dataset.monthlyWages)||0;
+  const days=Math.max(0,Number(input.value)||0);
+  const orp=wages/26;
+  const ded=days>0?Math.min(wages,Math.round(orp*days*100)/100):0;
+  const cell=document.querySelector(`.unpaid-leave-rm[data-user-id="${uid}"]`);
+  if(cell){
+    cell.textContent=ded>0?`- ${formatRM(ded)}`:'RM 0.00';
+    cell.style.color=ded>0?'var(--danger)':'var(--muted)';
+  }
+});
+

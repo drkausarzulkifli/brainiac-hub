@@ -776,6 +776,7 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
     query('DELETE FROM hub_payslips WHERE `year_month`=?',[$yearMonth]);
     query('DELETE FROM hub_payroll_runs WHERE `year_month`=?',[$yearMonth]);
 
+    $unpaidLeaveMap=is_array($b['unpaid_leave_days']??null)?$b['unpaid_leave_days']:[];
     $runId=uid();
     $totBasic=0.0;$totAllow=0.0;$totTravelling=0.0;$totClaims=0.0;$totGross=0.0;
     $totEpfEe=0.0;$totEpfEr=0.0;$totSocsoEe=0.0;$totSocsoEr=0.0;
@@ -792,6 +793,12 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
         $eisActive=$prof?(bool)(int)$prof['eis_active']:true;
         $skbbkActive=($prof&&array_key_exists('skbbk_active',$prof))?(bool)(int)$prof['skbbk_active']:true;
         $pcb=$prof?(float)$prof['monthly_pcb']:0.00;
+
+        $unpaidDays=min(31.0,max(0.0,round((float)($unpaidLeaveMap[$usr['id']]??0),2)));
+        $monthlyWages=round($basic+$allowance,2);
+        $orpDaily=$monthlyWages>0?($monthlyWages/26):0.0;
+        $unpaidDed=$unpaidDays>0?min($monthlyWages,round($orpDaily*$unpaidDays,2)):0.0;
+        $earnedStatutory=round(max(0.0,$monthlyWages-$unpaidDed),2);
 
         $rawOther=json_decode((string)($prof['other_deductions_json']??'[]'),true);
         $otherItems=[];$otherDedSum=0.0;
@@ -811,9 +818,12 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
         $claimSum=0.0;
         foreach($approvedClaims as $cl){$claimSum+=(float)$cl['amount'];}
 
-        $calc=calculateStatutoryContributions($basic,$allowance,$epfEeRate,$epfErRate,$socsoCat,$eisActive,$skbbkActive);
+        $calc=calculateStatutoryContributions($earnedStatutory,0.0,$epfEeRate,$epfErRate,$socsoCat,$eisActive,$skbbkActive);
         $calc['travelling_allowance']=round($travelling,2);
         $calc['statutory_wages']=$calc['gross'];
+        $calc['unpaid_leave_days']=$unpaidDays;
+        $calc['unpaid_leave_orp']=round($orpDaily,2);
+        $calc['unpaid_leave_deduction']=$unpaidDed;
         $gross=round($calc['gross']+$travelling,2);
         $totDeductions=round($calc['epf_employee']+$calc['socso_employee']+$calc['eis_employee']+$pcb+$otherDedSum,2);
         $net=round(($gross+$claimSum)-$totDeductions,2);
@@ -823,6 +833,7 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
             'profile'=>$prof?:[],
             'claims'=>$approvedClaims,
             'other_deductions'=>$otherItems,
+            'unpaid_leave'=>['days'=>$unpaidDays,'orp'=>round($orpDaily,2),'deduction'=>$unpaidDed],
             'calculation'=>$calc,
             'net'=>$net
         ];
