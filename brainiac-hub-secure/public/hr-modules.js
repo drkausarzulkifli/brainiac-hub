@@ -1439,6 +1439,7 @@ function renderAdminPayrollRunsSection(){
   `;}).join('');
 
   const runRows=runs.map((r,i)=>{
+    const isDraft=r.status==='Draft';
     return `
       <tr>
         <td>${i+1}</td>
@@ -1448,16 +1449,20 @@ function renderAdminPayrollRunsSection(){
         <td>${formatRM(r.total_claims)}</td>
         <td>${formatRM(Number(r.total_epf_employee)+Number(r.total_epf_employer))}</td>
         <td><b style="color:var(--teal)">${formatRM(r.total_net)}</b></td>
-        <td><span class="status-chip approved">✓ Diproses</span></td>
+        <td>${isDraft?'<span class="status-chip pending">⏳ Draf</span>':'<span class="status-chip approved">✓ Diluluskan</span>'}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${isDraft?`<button class="primary mini-btn" type="button" data-edit-draft-payroll="${esc(r.year_month)}" style="background:#b45309">${icon('clipboard')} Semak Draf &amp; Luluskan</button>`:''}
             <button class="secondary mini-btn" type="button" data-select-payroll-month="${esc(r.year_month)}">${icon('users')} Lihat Slip Staf</button>
-            <button class="secondary mini-btn" type="button" data-export-kwsp="${esc(r.year_month)}">${icon('clipboard')} Borang A KWSP</button>
+            <button class="secondary mini-btn" type="button" data-export-kwsp="${esc(r.year_month)}">${icon('clipboard')} Borang A KWSP (.csv)</button>
+            <button class="secondary mini-btn" type="button" data-export-socso-eis="${esc(r.year_month)}">${icon('shield')} PERKESO &amp; SIP (.txt)</button>
           </div>
         </td>
       </tr>
     `;
   }).join('');
+
+  const isCurDraft=curRun?.status==='Draft';
 
   return `
     <!-- Top Summary Banner -->
@@ -1484,6 +1489,19 @@ function renderAdminPayrollRunsSection(){
       </div>
     </div>
 
+    ${isCurDraft?`
+      <div style="margin-bottom:16px;padding:14px 16px;border-radius:12px;border:1px solid #f59e0b;background:#fffbeb;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <b style="color:#92400e;font-size:14px">⏳ Draf Penggajian — ${formatMyMonthYear(selectedPayrollMonth)}</b>
+          <p style="margin:4px 0 0;font-size:12px;color:#78350f">Penggajian bulan ini masih berstatus <b>DRAF</b>. Staf belum dapat melihat slip gaji dan tuntutan perubatan belum ditanda selesai sehingga anda meluluskannya.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="secondary" type="button" data-edit-draft-payroll="${esc(selectedPayrollMonth)}">${icon('clipboard')} Ubah Potongan Draf</button>
+          <button class="primary" type="button" id="btn-quick-approve-payroll" style="background:#0d6955">${icon('check')} Luluskan &amp; Jalankan</button>
+        </div>
+      </div>
+    `:''}
+
     <!-- Payroll Control Bar -->
     <div class="att-actions-bar" style="margin-bottom:16px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -1493,10 +1511,13 @@ function renderAdminPayrollRunsSection(){
         ${pendingClaims.length>0?`<span class="mini-tag" style="background:#fff3dd;color:#94631a">${pendingClaims.length} tuntutan perubatan sedia dipindahkan</span>`:''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="primary" id="btn-process-payroll" type="button" style="background:#0d6955">${icon('refresh')} Proses Penggajian (27hb)</button>
+        <button class="primary" id="btn-process-payroll" type="button" style="background:#0d6955">${icon('refresh')} ${isCurDraft?'Semak &amp; Ubah Draf':(curRun?'Proses Ulang (Draf)':'Proses Penggajian (27hb)')}</button>
         ${curRun?`
           <button class="secondary" type="button" data-export-kwsp="${esc(selectedPayrollMonth)}">
-            ${icon('clipboard')} Fail KWSP Borang A (i-Akaun)
+            ${icon('clipboard')} Fail KWSP Borang A (.csv)
+          </button>
+          <button class="secondary" type="button" data-export-socso-eis="${esc(selectedPayrollMonth)}">
+            ${icon('shield')} Fail PERKESO &amp; SIP (.txt)
           </button>
         `:''}
       </div>
@@ -1506,7 +1527,7 @@ function renderAdminPayrollRunsSection(){
     <section class="panel" style="margin-bottom:20px">
       <div class="panel-head">
         <div>
-          <h2>Senarai Slip Gaji Staf — ${formatMyMonthYear(selectedPayrollMonth)} (${monthSlips.length} staf)</h2>
+          <h2>Senarai Slip Gaji Staf — ${formatMyMonthYear(selectedPayrollMonth)} (${monthSlips.length} staf) ${isCurDraft?'<span class="mini-tag" style="background:#fef3c7;color:#92400e;margin-left:6px">DRAF</span>':''}</h2>
           <p>Klik "Semak Slip" untuk melihat penyata penuh atau memuat turun PDF slip gaji mana-mana staf.</p>
         </div>
       </div>
@@ -1526,7 +1547,7 @@ function renderAdminPayrollRunsSection(){
             </tr>
           </thead>
           <tbody>
-            ${staffSlipRows||`<tr><td colspan="9" class="empty">Tiada slip gaji bagi bulan ${formatMyMonthYear(selectedPayrollMonth)}. Klik "Proses Penggajian (27hb)" di atas untuk menjana slip semua staf.</td></tr>`}
+            ${staffSlipRows||`<tr><td colspan="9" class="empty">Tiada slip gaji bagi bulan ${formatMyMonthYear(selectedPayrollMonth)}. Klik "Proses Penggajian (27hb)" di atas untuk menjana draf slip semua staf.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -1551,7 +1572,7 @@ function renderAdminPayrollRunsSection(){
               <th>Caruman KWSP</th>
               <th>Jumlah Gaji Bersih</th>
               <th>Status</th>
-              <th>Tindakan & Borang A</th>
+              <th>Tindakan &amp; Fail Caruman</th>
             </tr>
           </thead>
           <tbody>
@@ -1582,6 +1603,28 @@ async function downloadKwspBorangA(yearMonth){
     notify('Fail CSV Borang A KWSP berjaya dimuat turun.');
   }catch(e){
     notify('Ralat memuat turun Borang A: '+e.message);
+  }
+}
+
+async function downloadSocsoEisTxt(yearMonth){
+  try{
+    const res=await fetch('/api.php?action=admin_payroll_export_socso_eis&year_month='+encodeURIComponent(yearMonth),{credentials:'same-origin'});
+    if(!res.ok){
+      let msg='Gagal memuat turun fail teks PERKESO & SIP.';
+      try{const j=await res.json();msg=j.error||msg}catch{}
+      notify(msg);
+      return;
+    }
+    const blob=await res.blob();
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download=`PERKESO_EIS_${yearMonth}.txt`;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    notify('Fail teks PERKESO & SIP (.txt) untuk portal ASSIST berjaya dimuat turun.');
+  }catch(e){
+    notify('Ralat memuat turun fail PERKESO & SIP: '+e.message);
   }
 }
 
@@ -2182,57 +2225,179 @@ function openPayslipModal(slipId){
   });
 }
 
-function openProcessPayrollDialog(){
-  const ym=selectedPayrollMonth;
+function renderDraftOtherDedItem(uid,item={}){
+  const amt=Number(item.amount||0);
+  return `
+    <div class="draft-other-ded-row" data-user-id="${esc(uid)}" style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
+      <input type="text" class="draft-od-desc" maxlength="150" placeholder="Penerangan potongan" value="${esc(item.description||'')}" style="flex:1;min-width:110px;padding:4px 6px;font-size:12px">
+      <input type="number" class="draft-od-amt" step="0.01" min="0" placeholder="0.00" value="${amt>0?amt.toFixed(2):''}" style="width:76px;padding:4px 6px;font-size:12px">
+      <button type="button" class="secondary mini-btn btn-draft-remove-od" title="Buang potongan" style="padding:3px 6px">${icon('x')}</button>
+    </div>
+  `;
+}
+
+function recalcDraftStaffRow(uid){
+  const row=document.querySelector(`tr.draft-staff-row[data-user-id="${uid}"]`);
+  if(!row)return;
+  const basic=Number(row.dataset.basic)||0;
+  const allow=Number(row.dataset.allow)||0;
+  const trav=Number(row.dataset.trav)||0;
+  const claims=Number(row.dataset.claims)||0;
+  const epfEeRate=Number(row.dataset.epfEe)||11;
+  const epfErRate=Number(row.dataset.epfEr)||13;
+  const socsoCat=row.dataset.socsoCat||'cat1';
+  const eisActive=row.dataset.eisActive==='1';
+  const skbbkActive=row.dataset.skbbkActive==='1';
+
+  const monthlyWages=Math.max(0,basic+allow);
+  const orp=monthlyWages>0?(monthlyWages/26):0;
+  const days=Math.min(31,Math.max(0,Number(row.querySelector('.draft-unpaid-days-input')?.value||0)||0));
+  const unpaidDed=days>0?Math.min(monthlyWages,Math.round(orp*days*100)/100):0;
+  const earnedStatutory=Math.max(0,Math.round((monthlyWages-unpaidDed)*100)/100);
+
+  const calc=calcStatutoryPreview(earnedStatutory,0,epfEeRate,epfErRate,socsoCat,eisActive,skbbkActive);
+  const pcb=Math.max(0,Math.round((Number(row.querySelector('.draft-pcb-input')?.value||0)||0)*100)/100);
+
+  let otherSum=0;
+  row.querySelectorAll('.draft-other-ded-row').forEach(odRow=>{
+    const desc=(odRow.querySelector('.draft-od-desc')?.value||'').trim();
+    const amt=Math.max(0,Number(odRow.querySelector('.draft-od-amt')?.value||0)||0);
+    if(desc&&amt>0)otherSum+=amt;
+  });
+  otherSum=Math.round(otherSum*100)/100;
+
+  const statEe=Math.round((calc.epf_employee+calc.socso_employee+calc.eis_employee)*100)/100;
+  const totDed=Math.round((statEe+pcb+otherSum)*100)/100;
+  const gross=Math.round((calc.gross+trav)*100)/100;
+  const net=Math.round(((gross+claims)-totDed)*100)/100;
+
+  const rmCell=row.querySelector('.unpaid-leave-rm');
+  if(rmCell){
+    rmCell.textContent=unpaidDed>0?`-${formatRM(unpaidDed)}`:'RM 0.00';
+    rmCell.style.color=unpaidDed>0?'var(--red)':'var(--muted)';
+  }
+  const statCell=row.querySelector('.draft-stat-cell');
+  if(statCell)statCell.textContent=formatRM(statEe);
+  const netCell=row.querySelector('.draft-net-cell');
+  if(netCell)netCell.textContent=formatRM(net);
+}
+
+function collectDraftOverrides(){
+  const overrides={};
+  document.querySelectorAll('tr.draft-staff-row').forEach(row=>{
+    const uid=row.dataset.userId;
+    if(!uid)return;
+    const days=Math.min(31,Math.max(0,Number(row.querySelector('.draft-unpaid-days-input')?.value||0)||0));
+    const pcb=Math.max(0,Math.round((Number(row.querySelector('.draft-pcb-input')?.value||0)||0)*100)/100);
+    const otherDeductions=[];
+    row.querySelectorAll('.draft-other-ded-row').forEach(odRow=>{
+      const desc=(odRow.querySelector('.draft-od-desc')?.value||'').trim();
+      const amt=Math.round((Number(odRow.querySelector('.draft-od-amt')?.value||0)||0)*100)/100;
+      if(desc&&amt>0)otherDeductions.push({description:desc,amount:amt});
+    });
+    overrides[uid]={unpaid_leave_days:days,pcb,other_deductions:otherDeductions};
+  });
+  return overrides;
+}
+
+function openProcessPayrollDialog(ym=selectedPayrollMonth){
+  selectedPayrollMonth=ym;
   const pendingClaims=adminPayrollDataState.approvedClaims||[];
   const users=adminPayrollDataState.users||[];
   const profiles=adminPayrollDataState.profiles||[];
+  const runs=adminPayrollDataState.runs||[];
+  const curRun=runs.find(r=>r.year_month===ym);
   const existingSlips=(adminPayrollDataState.payslips||[]).filter(s=>s.year_month===ym);
 
   const staffRows=users.map(u=>{
     const prof=profiles.find(p=>p.user_id===u.id)||{};
-    const monthlyWages=Math.max(0,Number(prof.basic_salary||0)+Number(prof.fixed_allowance||0));
+    const basic=Number(prof.basic_salary||0);
+    const allow=Number(prof.fixed_allowance||0);
+    const trav=Number(prof.travelling_allowance||0);
+    const epfEe=Number(prof.epf_employee_rate??11);
+    const epfEr=Number(prof.epf_employer_rate??13);
+    const socsoCat=prof.socso_category||'cat1';
+    const eisActive=prof.eis_active!==undefined?(Number(prof.eis_active)?1:0):1;
+    const skbbkActive=prof.skbbk_active!==undefined?(Number(prof.skbbk_active)?1:0):1;
+
+    const monthlyWages=Math.max(0,basic+allow);
     const orp=monthlyWages>0?(monthlyWages/26):0;
     const prevSlip=existingSlips.find(s=>s.user_id===u.id);
+
     let prevDays=0;
+    let prevPcb=Number(prof.monthly_pcb||0);
+    let prevOther=parseOtherDeductions(prof.other_deductions_json).filter(d=>Number(d.amount)>0);
+    let claimSum=pendingClaims.filter(c=>c.user_id===u.id).reduce((a,c)=>a+Number(c.amount||0),0);
+
     if(prevSlip){
+      prevPcb=Number(prevSlip.pcb_amount||0);
       try{
         const det=typeof prevSlip.details_json==='string'?JSON.parse(prevSlip.details_json||'{}'):(prevSlip.details_json||{});
         prevDays=Number(det.unpaid_leave?.days||0)||0;
+        if(Array.isArray(det.other_deductions))prevOther=det.other_deductions;
+        if(curRun?.status==='Approved')claimSum=Number(prevSlip.medical_claims||0);
       }catch{}
     }
+
     const prevDed=prevDays>0?Math.min(monthlyWages,Math.round((orp*prevDays)*100)/100):0;
+    const earnedStat=Math.max(0,monthlyWages-prevDed);
+    const calc=calcStatutoryPreview(earnedStat,0,epfEe,epfEr,socsoCat,!!eisActive,!!skbbkActive);
+    const statEe=Math.round((calc.epf_employee+calc.socso_employee+calc.eis_employee)*100)/100;
+    const otherSum=prevOther.reduce((a,d)=>a+Number(d.amount||0),0);
+    const net=Math.round(((calc.gross+trav+claimSum)-(statEe+prevPcb+otherSum))*100)/100;
+    const odHtml=prevOther.map(od=>renderDraftOtherDedItem(u.id,od)).join('');
+
     return `
-      <tr>
-        <td><b>${esc(u.name)}</b><small style="display:block;color:var(--muted)">Gaji+Elaun Tetap: ${formatRM(monthlyWages)} · ORP: ${formatRM(orp)}/hari</small></td>
-        <td style="width:110px">
-          <input type="number" class="unpaid-leave-days-input" data-user-id="${esc(u.id)}" data-monthly-wages="${monthlyWages.toFixed(2)}" step="0.5" min="0" max="31" value="${prevDays>0?prevDays:''}" placeholder="0" aria-label="Hari cuti tanpa gaji ${esc(u.name)}" style="width:90px;padding:6px 8px">
+      <tr class="draft-staff-row" data-user-id="${esc(u.id)}" data-basic="${basic.toFixed(2)}" data-allow="${allow.toFixed(2)}" data-trav="${trav.toFixed(2)}" data-claims="${claimSum.toFixed(2)}" data-epf-ee="${epfEe}" data-epf-er="${epfEr}" data-socso-cat="${esc(socsoCat)}" data-eis-active="${eisActive}" data-skbbk-active="${skbbkActive}">
+        <td style="vertical-align:top">
+          <b>${esc(u.name)}</b>
+          <small style="display:block;color:var(--muted)">Gaji+Elaun: ${formatRM(monthlyWages)} · ORP: ${formatRM(orp)}/hari</small>
+          ${claimSum>0?`<small style="display:block;color:var(--teal)">+Tuntutan: ${formatRM(claimSum)}</small>`:''}
         </td>
-        <td class="unpaid-leave-rm" data-user-id="${esc(u.id)}" style="color:${prevDed>0?'var(--red)':'var(--muted)'};font-weight:700;white-space:nowrap">${prevDed>0?'-'+formatRM(prevDed):'RM 0.00'}</td>
+        <td style="vertical-align:top;width:110px">
+          <input type="number" class="draft-unpaid-days-input unpaid-leave-days-input" data-user-id="${esc(u.id)}" data-monthly-wages="${monthlyWages.toFixed(2)}" step="0.5" min="0" max="31" value="${prevDays>0?prevDays:''}" placeholder="0" aria-label="Hari cuti tanpa gaji ${esc(u.name)}" style="width:72px;padding:4px 6px">
+          <div class="unpaid-leave-rm" data-user-id="${esc(u.id)}" style="font-size:11px;margin-top:3px;color:${prevDed>0?'var(--red)':'var(--muted)'};font-weight:700">${prevDed>0?'-'+formatRM(prevDed):'RM 0.00'}</div>
+        </td>
+        <td style="vertical-align:top;width:100px">
+          <input type="number" class="draft-pcb-input" data-user-id="${esc(u.id)}" step="0.01" min="0" value="${prevPcb>0?prevPcb.toFixed(2):''}" placeholder="0.00" aria-label="PCB ${esc(u.name)}" style="width:86px;padding:4px 6px">
+        </td>
+        <td style="vertical-align:top;min-width:230px">
+          <div class="draft-other-ded-list" data-user-id="${esc(u.id)}">${odHtml}</div>
+          <button type="button" class="secondary mini-btn btn-draft-add-od" data-user-id="${esc(u.id)}" style="font-size:11px;padding:3px 8px;margin-top:2px">+ Potongan</button>
+        </td>
+        <td class="draft-stat-cell" style="vertical-align:top;white-space:nowrap;font-weight:600">${formatRM(statEe)}</td>
+        <td class="draft-net-cell" style="vertical-align:top;white-space:nowrap;font-weight:700;color:var(--teal)">${formatRM(net)}</td>
       </tr>
     `;
   }).join('');
 
-  open(`Proses Penggajian — ${formatMyMonthYear(ym)}`,`
-    <p class="dialog-copy">Sistem akan menjana slip gaji bagi semua staf tetap aktif (Guru & Admin) untuk bulan <strong>${formatMyMonthYear(ym)}</strong>:</p>
-    <ul style="font-size:12px;color:var(--ink);line-height:1.6;margin:0 0 12px;padding-left:18px">
-      <li>Mengira Gaji Asas, Elaun Tetap serta potongan Jadual Ketiga KWSP, PERKESO (+ LINDUNG 24 Jam), SIP (EIS), PCB &amp; potongan lain-lain.</li>
-      <li>Memasukkan <strong>${pendingClaims.length} tuntutan perubatan</strong> yang telah diluluskan ke dalam slip gaji 27hb.</li>
-      <li>Jika bulan ini pernah diproses, slip akan dikemas kini tanpa menghilangkan tuntutan perubatan bulan tersebut.</li>
-    </ul>
-    <div style="margin:12px 0 14px;border:1px solid var(--line);border-radius:10px;padding:12px;background:#f8faf9">
-      <div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:4px">Cuti Tanpa Gaji (Unpaid Leave — Seksyen 60I Akta Kerja 1955)</div>
-      <p style="font-size:11px;color:var(--muted);margin:0 0 10px">Masukkan bilangan hari cuti tanpa gaji (cth: 1 atau 0.5). Sistem mengira potongan secara automatik: <b>(Gaji Asas + Elaun Tetap) ÷ 26 × Hari</b> dan melaraskan caruman statutori.</p>
-      <div class="hr-table-wrap" style="max-height:240px;overflow-y:auto">
-        <table class="hr-table">
-          <thead><tr><th>Staf &amp; Kadar ORP</th><th>Hari</th><th>Potongan (RM)</th></tr></thead>
-          <tbody>${staffRows||'<tr><td colspan="3" class="empty">Tiada staf aktif.</td></tr>'}</tbody>
-        </table>
-      </div>
+  open(`Draf Penggajian — ${formatMyMonthYear(ym)}`,`
+    <p class="dialog-copy" style="margin-bottom:8px">Semak dan ubah semua potongan (Cuti Tanpa Gaji, PCB &amp; Potongan Lain-lain) untuk bulan <strong>${formatMyMonthYear(ym)}</strong> sebelum meluluskan. Perubahan di sini hanya untuk bulan ini dan tidak mengubah Profil Gaji tetap.</p>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:10px">
+      • <b>Cuti Tanpa Gaji (Seksyen 60I)</b>: (Gaji Asas + Elaun Tetap) ÷ 26 × Hari (melaraskan KWSP/PERKESO/SIP secara automatik).<br>
+      • <b>Status Draf</b>: Slip gaji tidak akan dipaparkan kepada staf sehingga anda menekan <b>Luluskan &amp; Jalankan</b>.
     </div>
-    <div class="dialog-actions">
+    <div class="hr-table-wrap" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-bottom:14px">
+      <table class="hr-table" style="min-width:740px">
+        <thead>
+          <tr>
+            <th>Staf</th>
+            <th>Cuti Tanpa Gaji (Hari)</th>
+            <th>PCB (RM)</th>
+            <th>Potongan Lain-lain</th>
+            <th>Statutori (Pekerja)</th>
+            <th>Gaji Bersih</th>
+          </tr>
+        </thead>
+        <tbody>${staffRows||'<tr><td colspan="6" class="empty">Tiada staf aktif.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div class="dialog-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
       <button class="secondary" type="button" data-cancel>Batal</button>
-      <button class="primary" type="button" id="btn-confirm-process-payroll" style="background:#0d6955">${icon('check')} Sahkan & Jana Slip Gaji</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="secondary" type="button" id="btn-save-draft-payroll" style="border-color:#d97706;color:#92400e;background:#fffbeb">${icon('clipboard')} Simpan Draf</button>
+        <button class="primary" type="button" id="btn-approve-payroll" style="background:#0d6955">${icon('check')} Luluskan &amp; Jalankan Penggajian</button>
+      </div>
     </div>
   `);
 }
@@ -2333,21 +2498,56 @@ document.addEventListener('click',async e=>{
   if(b.id==='btn-process-payroll'){
     openProcessPayrollDialog();
   }
-  if(b.id==='btn-confirm-process-payroll'){
+  if(b.dataset.editDraftPayroll){
+    openProcessPayrollDialog(b.dataset.editDraftPayroll);
+  }
+  if(b.classList.contains('btn-draft-add-od')){
+    const uid=b.dataset.userId;
+    const list=document.querySelector(`.draft-other-ded-list[data-user-id="${uid}"]`);
+    if(list){
+      list.insertAdjacentHTML('beforeend',renderDraftOtherDedItem(uid));
+    }
+  }
+  if(b.classList.contains('btn-draft-remove-od')){
+    const odRow=b.closest('.draft-other-ded-row');
+    const uid=odRow?.dataset.userId;
+    odRow?.remove();
+    if(uid)recalcDraftStaffRow(uid);
+  }
+  if(b.id==='btn-save-draft-payroll'||b.id==='btn-approve-payroll'){
+    const approve=b.id==='btn-approve-payroll';
     b.disabled=true;
     try{
-      const unpaidLeaveDays={};
-      document.querySelectorAll('.unpaid-leave-days-input').forEach(inp=>{
-        const uid=inp.dataset.userId;
-        const days=Math.min(31,Math.max(0,Number(inp.value||0)||0));
-        if(uid&&days>0)unpaidLeaveDays[uid]=days;
-      });
-      const res=await api('admin_payroll_run_process',{year_month:selectedPayrollMonth,unpaid_leave_days:unpaidLeaveDays});
+      const overrides=collectDraftOverrides();
+      const res=await api('admin_payroll_run_process',{year_month:selectedPayrollMonth,overrides,approve});
       dialog.close();
-      notify(res.message||'Penggajian berjaya diproses.');
+      notify(res.message||(approve?'Penggajian berjaya diluluskan.':'Draf penggajian berjaya disimpan.'));
       await payrollWorkspace();
     }catch(err){
       notify('Gagal memproses gaji: '+err.message);
+    }finally{
+      b.disabled=false;
+    }
+  }
+  if(b.id==='btn-quick-approve-payroll'){
+    b.disabled=true;
+    try{
+      const existingSlips=(adminPayrollDataState.payslips||[]).filter(s=>s.year_month===selectedPayrollMonth);
+      const overrides={};
+      existingSlips.forEach(s=>{
+        let days=0,od=[];
+        try{
+          const det=typeof s.details_json==='string'?JSON.parse(s.details_json||'{}'):(s.details_json||{});
+          days=Number(det.unpaid_leave?.days||0)||0;
+          if(Array.isArray(det.other_deductions))od=det.other_deductions;
+        }catch{}
+        overrides[s.user_id]={unpaid_leave_days:days,pcb:Number(s.pcb_amount||0),other_deductions:od};
+      });
+      const res=await api('admin_payroll_run_process',{year_month:selectedPayrollMonth,overrides,approve:true});
+      notify(res.message||'Penggajian berjaya diluluskan.');
+      await payrollWorkspace();
+    }catch(err){
+      notify('Gagal meluluskan penggajian: '+err.message);
     }finally{
       b.disabled=false;
     }
@@ -2358,6 +2558,9 @@ document.addEventListener('click',async e=>{
   }
   if(b.dataset.exportKwsp){
     await downloadKwspBorangA(b.dataset.exportKwsp);
+  }
+  if(b.dataset.exportSocsoEis){
+    await downloadSocsoEisTxt(b.dataset.exportSocsoEis);
   }
   if(b.dataset.editPayrollProf){
     openEditPayrollProfileDialog(b.dataset.editPayrollProf);
@@ -2640,6 +2843,11 @@ document.addEventListener('submit',async e=>{
 });
 
 document.addEventListener('input',(e)=>{
+  const draftRow=e.target.closest('tr.draft-staff-row');
+  if(draftRow&&draftRow.dataset.userId){
+    recalcDraftStaffRow(draftRow.dataset.userId);
+    return;
+  }
   const input=e.target.closest('.unpaid-leave-days-input');
   if(!input)return;
   const uid=input.dataset.userId;

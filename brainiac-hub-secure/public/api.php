@@ -482,7 +482,7 @@ if($method==='POST' && $action==='apply_claim') {
 if($method==='GET' && $action==='my_payslips') {
     requirePermanentStaff($u);
     ensureHrTables();
-    $rows=query('SELECT * FROM hub_payslips WHERE user_id=? ORDER BY `year_month` DESC',[$u['id']])->fetchAll();
+    $rows=query("SELECT p.* FROM hub_payslips p INNER JOIN hub_payroll_runs r ON p.run_id = r.id WHERE p.user_id=? AND r.status='Approved' ORDER BY p.`year_month` DESC",[$u['id']])->fetchAll();
     reply(['payslips'=>$rows]);
 }
 
@@ -777,6 +777,9 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
     query('DELETE FROM hub_payroll_runs WHERE `year_month`=?',[$yearMonth]);
 
     $unpaidLeaveMap=is_array($b['unpaid_leave_days']??null)?$b['unpaid_leave_days']:[];
+    $overridesMap=is_array($b['overrides']??null)?$b['overrides']:[];
+    $approve=!empty($b['approve']);
+    $runStatus=$approve?'Approved':'Draft';
     $runId=uid();
     $totBasic=0.0;$totAllow=0.0;$totTravelling=0.0;$totClaims=0.0;$totGross=0.0;
     $totEpfEe=0.0;$totEpfEr=0.0;$totSocsoEe=0.0;$totSocsoEr=0.0;
@@ -784,6 +787,8 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
 
     foreach($users as $usr){
         $prof=query('SELECT * FROM hub_staff_payroll_profiles WHERE user_id=?',[$usr['id']])->fetch();
+        $ovr=is_array($overridesMap[$usr['id']]??null)?$overridesMap[$usr['id']]:[];
+
         $basic=$prof?(float)$prof['basic_salary']:0.00;
         $allowance=$prof?(float)$prof['fixed_allowance']:0.00;
         $travelling=$prof?(float)($prof['travelling_allowance']??0.00):0.00;
@@ -792,22 +797,26 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
         $socsoCat=$prof?$prof['socso_category']:'cat1';
         $eisActive=$prof?(bool)(int)$prof['eis_active']:true;
         $skbbkActive=($prof&&array_key_exists('skbbk_active',$prof))?(bool)(int)$prof['skbbk_active']:true;
-        $pcb=$prof?(float)$prof['monthly_pcb']:0.00;
+        $pcb=array_key_exists('pcb',$ovr)?max(0.0,round((float)$ovr['pcb'],2)):($prof?(float)$prof['monthly_pcb']:0.00);
 
-        $unpaidDays=min(31.0,max(0.0,round((float)($unpaidLeaveMap[$usr['id']]??0),2)));
+        $rawUnpaidDays=array_key_exists('unpaid_leave_days',$ovr)?$ovr['unpaid_leave_days']:($unpaidLeaveMap[$usr['id']]??0);
+        $unpaidDays=min(31.0,max(0.0,round((float)$rawUnpaidDays,2)));
         $monthlyWages=round($basic+$allowance,2);
         $orpDaily=$monthlyWages>0?($monthlyWages/26):0.0;
         $unpaidDed=$unpaidDays>0?min($monthlyWages,round($orpDaily*$unpaidDays,2)):0.0;
         $earnedStatutory=round(max(0.0,$monthlyWages-$unpaidDed),2);
 
-        $rawOther=json_decode((string)($prof['other_deductions_json']??'[]'),true);
+        $rawOther=array_key_exists('other_deductions',$ovr)&&is_array($ovr['other_deductions'])
+            ?$ovr['other_deductions']
+            :json_decode((string)($prof['other_deductions_json']??'[]'),true);
         $otherItems=[];$otherDedSum=0.0;
         if(is_array($rawOther)){
             foreach($rawOther as $od){
+                if(!is_array($od))continue;
                 $desc=trim((string)($od['description']??''));
                 $amt=round((float)($od['amount']??0),2);
                 if($desc!=='' && $amt>0){
-                    $otherItems[]=['description'=>$desc,'amount'=>$amt];
+                    $otherItems[]=['description'=>substr($desc,0,150),'amount'=>$amt];
                     $otherDedSum=round($otherDedSum+$amt,2);
                 }
             }
@@ -842,9 +851,11 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
         query('INSERT INTO hub_payslips(id,run_id,user_id,user_name,user_role,`year_month`,pay_date,basic_salary,fixed_allowance,travelling_allowance,medical_claims,other_earnings,gross_salary,epf_employee,epf_employer,socso_employee,socso_employer,eis_employee,eis_employer,pcb_amount,other_deductions,total_deductions,net_salary,details_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             [$slipId,$runId,$usr['id'],$usr['name'],$usr['role'],$yearMonth,$payDate,$basic,$allowance,$travelling,$claimSum,0.00,$gross,$calc['epf_employee'],$calc['epf_employer'],$calc['socso_employee'],$calc['socso_employer'],$calc['eis_employee'],$calc['eis_employer'],$pcb,$otherDedSum,$totDeductions,$net,json_encode($slipDetails,JSON_UNESCAPED_UNICODE),$cutEnd.'T00:00:00+08:00']);
 
-        // Mark claims as paid via payroll
-        foreach($approvedClaims as $cl){
-            query('UPDATE hub_medical_claims SET paid_via_payroll=1,payroll_month=?,updated_at=? WHERE id=?',[$yearMonth,stamp(),$cl['id']]);
+        // Mark claims as paid via payroll ONLY when Approved
+        if($approve){
+            foreach($approvedClaims as $cl){
+                query('UPDATE hub_medical_claims SET paid_via_payroll=1,payroll_month=?,updated_at=? WHERE id=?',[$yearMonth,stamp(),$cl['id']]);
+            }
         }
 
         $totBasic+=$basic;$totAllow+=$allowance;$totTravelling+=$travelling;$totClaims+=$claimSum;$totGross+=$gross;
@@ -855,11 +866,14 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
     }
 
     query('INSERT INTO hub_payroll_runs(id,`year_month`,cutoff_start,cutoff_end,pay_date,total_basic,total_allowance,total_travelling_allowance,total_claims,total_gross,total_epf_employee,total_epf_employer,total_socso_employee,total_socso_employer,total_eis_employee,total_eis_employer,total_pcb,total_other_deductions,total_net,status,processed_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [$runId,$yearMonth,$cutStart,$cutEnd,$payDate,$totBasic,$totAllow,$totTravelling,$totClaims,$totGross,$totEpfEe,$totEpfEr,$totSocsoEe,$totSocsoEr,$totEisEe,$totEisEr,$totPcb,$totOtherDed,$totNet,'Approved',$u['id'],stamp(),stamp()]);
+        [$runId,$yearMonth,$cutStart,$cutEnd,$payDate,$totBasic,$totAllow,$totTravelling,$totClaims,$totGross,$totEpfEe,$totEpfEr,$totSocsoEe,$totSocsoEr,$totEisEe,$totEisEr,$totPcb,$totOtherDed,$totNet,$runStatus,$u['id'],stamp(),stamp()]);
 
-    audit('admin_payroll_run_process',['year_month'=>$yearMonth,'total_net'=>$totNet,'total_other_deductions'=>$totOtherDed],$u['id']);
+    audit('admin_payroll_run_process',['year_month'=>$yearMonth,'status'=>$runStatus,'total_net'=>$totNet,'total_other_deductions'=>$totOtherDed],$u['id']);
     $pdo->commit();
-    reply(['ok'=>true,'runId'=>$runId,'message'=>'Penggajian bulan '.$yearMonth.' berjaya diproses dan slip gaji digital telah dijana.']);
+    $msg=$approve
+        ?'Penggajian bulan '.$yearMonth.' telah diluluskan dan slip gaji digital kini aktif untuk staf.'
+        :'Draf penggajian bulan '.$yearMonth.' berjaya dijana/disimpan. Sila semak potongan dan luluskan untuk muktamadkan.';
+    reply(['ok'=>true,'runId'=>$runId,'status'=>$runStatus,'message'=>$msg]);
 }
 if($method==='GET' && $action==='admin_payroll_export_kwsp') {
     ensureHrTables();
@@ -903,6 +917,65 @@ if($method==='GET' && $action==='admin_payroll_export_kwsp') {
     echo $out;
     exit;
 }
+if($method==='GET' && $action==='admin_payroll_export_socso_eis') {
+    ensureHrTables();
+    $yearMonth=trim((string)($_GET['year_month']??date('Y-m')));
+    if(!preg_match('/^\d{4}-\d{2}$/',$yearMonth))fail(422,'Format bulan tidak sah (YYYY-MM).');
+    $settings=query('SELECT * FROM hub_hr_settings WHERE id=1')->fetch();
+    $slips=query('SELECT p.*, prof.ic_no, prof.socso_no FROM hub_payslips p LEFT JOIN hub_staff_payroll_profiles prof ON p.user_id = prof.user_id WHERE p.`year_month`=? ORDER BY p.user_name ASC',[$yearMonth])->fetchAll();
+    if(empty($slips))fail(404,'Tiada rekod gaji bagi bulan '.$yearMonth.'. Sila proses penggajian dahulu.');
+
+    $rawSocsoCode=preg_replace('/[^A-Za-z0-9]/','',(string)($settings['socso_employer_no']??''));
+    $employerCode=strtoupper(substr($rawSocsoCode!==''?$rawSocsoCode:'E00000000000',0,12));
+    $rawSsm=preg_replace('/[^A-Za-z0-9\-]/','',(string)($settings['center_ssm']??''));
+    $ssmNo=strtoupper(substr($rawSsm,0,20));
+    $mY=date('mY',strtotime($yearMonth.'-01'));
+
+    $lines=[];
+    foreach($slips as $s){
+        $ic=preg_replace('/[^A-Za-z0-9]/','',(string)($s['ic_no']??''));
+        if($ic==='')$ic=preg_replace('/[^A-Za-z0-9]/','',(string)($s['socso_no']??''));
+        $name=strtoupper(preg_replace('/\s+/',' ',trim((string)$s['user_name'])));
+        $name=preg_replace('/[^A-Z0-9 \/\-\.@\']/','',$name);
+
+        $slipDetails=json_decode((string)($s['details_json']??'{}'),true);
+        $calc=is_array($slipDetails['calculation']??null)?$slipDetails['calculation']:[];
+        $wage=isset($calc['gross'])?(float)$calc['gross']:max(0.0,(float)$s['gross_salary']-(float)($s['travelling_allowance']??0.0));
+        $wageCents=(int)round(max(0.0,$wage)*100);
+
+        $socsoErCents=(int)round(max(0.0,(float)$s['socso_employer'])*100);
+        $socsoEeInvalidity=isset($calc['socso_invalidity_employee'])?(float)$calc['socso_invalidity_employee']:(float)$s['socso_employee'];
+        $socsoEeSkbbk=isset($calc['socso_skbbk_employee'])?(float)$calc['socso_skbbk_employee']:0.0;
+        $socsoEeCents=(int)round(max(0.0,$socsoEeInvalidity)*100);
+        $skbbkCents=(int)round(max(0.0,$socsoEeSkbbk)*100);
+        $eisErCents=(int)round(max(0.0,(float)$s['eis_employer'])*100);
+        $eisEeCents=(int)round(max(0.0,(float)$s['eis_employee'])*100);
+
+        // PERKESO Combine SOCSO + EIS Contribution Text File Format (Version 2.1, 278 chars/line)
+        $line=
+            str_pad(substr($employerCode,0,12),12,' ',STR_PAD_RIGHT).
+            str_pad(substr($ssmNo,0,20),20,' ',STR_PAD_RIGHT).
+            str_pad(strtoupper(substr($ic,0,12)),12,' ',STR_PAD_RIGHT).
+            str_pad(substr($name,0,150),150,' ',STR_PAD_RIGHT).
+            $mY.
+            str_pad((string)$wageCents,14,'0',STR_PAD_LEFT).
+            str_pad((string)$socsoErCents,6,'0',STR_PAD_LEFT).
+            str_pad((string)$socsoEeCents,6,'0',STR_PAD_LEFT).
+            str_pad((string)$eisErCents,6,'0',STR_PAD_LEFT).
+            str_pad((string)$eisEeCents,6,'0',STR_PAD_LEFT).
+            str_pad((string)$skbbkCents,6,'0',STR_PAD_LEFT).
+            str_repeat(' ',14).
+            str_repeat(' ',20);
+        $lines[]=$line;
+    }
+
+    $out=implode("\r\n",$lines)."\r\n";
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Content-Disposition: attachment; filename="PERKESO_EIS_'.$employerCode.'_'.$mY.'.txt"');
+    echo $out;
+    exit;
+}
+
 
 // User accounts management
 if($method==='GET' && $action==='users') reply(['users'=>array_map('publicUser',query('SELECT * FROM hub_users ORDER BY name')->fetchAll())]);
