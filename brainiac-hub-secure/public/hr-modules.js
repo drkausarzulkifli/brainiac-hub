@@ -1791,7 +1791,7 @@ function updatePayrollProfilePreview(){
   const grossTotal=basic+fixAllow+travAllow;
   const totDed=c.epf_employee+c.socso_employee+c.eis_employee+pcb+otherTot;
   const net=grossTotal-totDed;
-  const orpDaily=(basic+fixAllow)/26;
+  const orpDaily=basic/26;
   box.innerHTML=`
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-weight:700;color:#0d6955">
       <span>Pratinjau Kiraan Mengikut Jadual KWSP &amp; PERKESO 2026</span>
@@ -2250,7 +2250,7 @@ function recalcDraftStaffRow(uid){
   const skbbkActive=row.dataset.skbbkActive==='1';
 
   const monthlyWages=Math.max(0,basic+allow);
-  const orp=monthlyWages>0?(monthlyWages/26):0;
+  const orp=basic>0?(basic/26):0;
   const days=Math.min(31,Math.max(0,Number(row.querySelector('.draft-unpaid-days-input')?.value||0)||0));
   const unpaidDed=days>0?Math.min(monthlyWages,Math.round(orp*days*100)/100):0;
   const earnedStatutory=Math.max(0,Math.round((monthlyWages-unpaidDed)*100)/100);
@@ -2273,7 +2273,7 @@ function recalcDraftStaffRow(uid){
 
   const rmCell=row.querySelector('.unpaid-leave-rm');
   if(rmCell){
-    rmCell.textContent=unpaidDed>0?`-${formatRM(unpaidDed)}`:'RM 0.00';
+    rmCell.textContent=unpaidDed>0?`Potongan: -${formatRM(unpaidDed)}`:'Potongan: RM 0.00';
     rmCell.style.color=unpaidDed>0?'var(--red)':'var(--muted)';
   }
   const statCell=row.querySelector('.draft-stat-cell');
@@ -2321,7 +2321,7 @@ function openProcessPayrollDialog(ym=selectedPayrollMonth){
     const skbbkActive=prof.skbbk_active!==undefined?(Number(prof.skbbk_active)?1:0):1;
 
     const monthlyWages=Math.max(0,basic+allow);
-    const orp=monthlyWages>0?(monthlyWages/26):0;
+    const orp=basic>0?(basic/26):0;
     const prevSlip=existingSlips.find(s=>s.user_id===u.id);
 
     let prevDays=0;
@@ -2351,17 +2351,21 @@ function openProcessPayrollDialog(ym=selectedPayrollMonth){
       <tr class="draft-staff-row" data-user-id="${esc(u.id)}" data-basic="${basic.toFixed(2)}" data-allow="${allow.toFixed(2)}" data-trav="${trav.toFixed(2)}" data-claims="${claimSum.toFixed(2)}" data-epf-ee="${epfEe}" data-epf-er="${epfEr}" data-socso-cat="${esc(socsoCat)}" data-eis-active="${eisActive}" data-skbbk-active="${skbbkActive}">
         <td style="vertical-align:top">
           <b>${esc(u.name)}</b>
-          <small style="display:block;color:var(--muted)">Gaji+Elaun: ${formatRM(monthlyWages)} · ORP: ${formatRM(orp)}/hari</small>
+          <small style="display:block;color:var(--muted)">Gaji Asas: ${formatRM(basic)}${allow>0?` · Elaun: ${formatRM(allow)}`:''}</small>
+          <small style="display:block;color:#0f766e">ORP (÷26): ${formatRM(orp)}/hari</small>
           ${claimSum>0?`<small style="display:block;color:var(--teal)">+Tuntutan: ${formatRM(claimSum)}</small>`:''}
         </td>
-        <td style="vertical-align:top;width:110px">
-          <input type="number" class="draft-unpaid-days-input unpaid-leave-days-input" data-user-id="${esc(u.id)}" data-monthly-wages="${monthlyWages.toFixed(2)}" step="0.5" min="0" max="31" value="${prevDays>0?prevDays:''}" placeholder="0" aria-label="Hari cuti tanpa gaji ${esc(u.name)}" style="width:72px;padding:4px 6px">
-          <div class="unpaid-leave-rm" data-user-id="${esc(u.id)}" style="font-size:11px;margin-top:3px;color:${prevDed>0?'var(--red)':'var(--muted)'};font-weight:700">${prevDed>0?'-'+formatRM(prevDed):'RM 0.00'}</div>
+        <td style="vertical-align:top;width:135px">
+          <div style="display:flex;align-items:center;gap:4px">
+            <input type="number" class="draft-unpaid-days-input unpaid-leave-days-input" data-user-id="${esc(u.id)}" data-monthly-wages="${basic.toFixed(2)}" step="0.5" min="0" max="31" value="${prevDays>0?prevDays:''}" placeholder="0" aria-label="Hari cuti tanpa gaji ${esc(u.name)}" style="width:70px;padding:5px 7px">
+            <span style="font-size:11px;color:var(--muted)">hari</span>
+          </div>
+          <div class="unpaid-leave-rm" data-user-id="${esc(u.id)}" style="font-size:11px;margin-top:4px;color:${prevDed>0?'var(--red)':'var(--muted)'};font-weight:700">${prevDed>0?'Potongan: -'+formatRM(prevDed):'Potongan: RM 0.00'}</div>
         </td>
-        <td style="vertical-align:top;width:100px">
-          <input type="number" class="draft-pcb-input" data-user-id="${esc(u.id)}" step="0.01" min="0" value="${prevPcb>0?prevPcb.toFixed(2):''}" placeholder="0.00" aria-label="PCB ${esc(u.name)}" style="width:86px;padding:4px 6px">
+        <td style="vertical-align:top;width:105px">
+          <input type="number" class="draft-pcb-input" data-user-id="${esc(u.id)}" step="0.01" min="0" value="${prevPcb>0?prevPcb.toFixed(2):''}" placeholder="0.00" aria-label="PCB ${esc(u.name)}" style="width:88px;padding:5px 7px">
         </td>
-        <td style="vertical-align:top;min-width:230px">
+        <td style="vertical-align:top;min-width:240px">
           <div class="draft-other-ded-list" data-user-id="${esc(u.id)}">${odHtml}</div>
           <button type="button" class="secondary mini-btn btn-draft-add-od" data-user-id="${esc(u.id)}" style="font-size:11px;padding:3px 8px;margin-top:2px">+ Potongan</button>
         </td>
@@ -2371,18 +2375,32 @@ function openProcessPayrollDialog(ym=selectedPayrollMonth){
     `;
   }).join('');
 
+  const dlg=document.querySelector('#dialog');
+  if(dlg){
+    dlg.classList.add('dialog-wide');
+    if(!dlg.dataset.enlargeCleanupHooked){
+      dlg.dataset.enlargeCleanupHooked='1';
+      dlg.addEventListener('close',()=>{
+        dlg.classList.remove('dialog-wide','dialog-enlarged');
+      });
+    }
+  }
+
   open(`Draf Penggajian — ${formatMyMonthYear(ym)}`,`
-    <p class="dialog-copy" style="margin-bottom:8px">Semak dan ubah semua potongan (Cuti Tanpa Gaji, PCB &amp; Potongan Lain-lain) untuk bulan <strong>${formatMyMonthYear(ym)}</strong> sebelum meluluskan. Perubahan di sini hanya untuk bulan ini dan tidak mengubah Profil Gaji tetap.</p>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <p class="dialog-copy" style="margin:0;flex:1;min-width:240px">Semak dan ubah semua potongan (Cuti Tanpa Gaji, PCB &amp; Potongan Lain-lain) untuk bulan <strong>${formatMyMonthYear(ym)}</strong> sebelum meluluskan. Perubahan di sini hanya untuk bulan ini dan tidak mengubah Profil Gaji tetap.</p>
+      <button type="button" class="secondary mini-btn" id="btn-toggle-enlarge-dialog" style="white-space:nowrap">⤢ Besarkan (Skrin Penuh)</button>
+    </div>
     <div style="font-size:11px;color:var(--muted);margin-bottom:10px">
-      • <b>Cuti Tanpa Gaji (Seksyen 60I)</b>: (Gaji Asas + Elaun Tetap) ÷ 26 × Hari (melaraskan KWSP/PERKESO/SIP secara automatik).<br>
+      • <b>Potongan Cuti Tanpa Gaji (Akta Kerja 1955 Seksyen 60I)</b>: <b>Gaji Asas (Basic) ÷ 26 × Hari</b> (melaraskan KWSP/PERKESO/SIP secara automatik).<br>
       • <b>Status Draf</b>: Slip gaji tidak akan dipaparkan kepada staf sehingga anda menekan <b>Luluskan &amp; Jalankan</b>.
     </div>
-    <div class="hr-table-wrap" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-bottom:14px">
-      <table class="hr-table" style="min-width:740px">
+    <div class="hr-table-wrap draft-table-scroll" style="max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px;margin-bottom:14px">
+      <table class="hr-table draft-payroll-table" style="min-width:860px">
         <thead>
           <tr>
-            <th>Staf</th>
-            <th>Cuti Tanpa Gaji (Hari)</th>
+            <th>Staf &amp; Gaji Asas</th>
+            <th>Cuti Tanpa Gaji (Unpaid Leave)</th>
             <th>PCB (RM)</th>
             <th>Potongan Lain-lain</th>
             <th>Statutori (Pekerja)</th>
@@ -2497,6 +2515,13 @@ document.addEventListener('click',async e=>{
   }
   if(b.id==='btn-process-payroll'){
     openProcessPayrollDialog();
+  }
+  if(b.id==='btn-toggle-enlarge-dialog'){
+    const dlg=document.querySelector('#dialog');
+    if(dlg){
+      const enlarged=dlg.classList.toggle('dialog-enlarged');
+      b.textContent=enlarged?'⤡ Kecilkan':'⤢ Besarkan (Skrin Penuh)';
+    }
   }
   if(b.dataset.editDraftPayroll){
     openProcessPayrollDialog(b.dataset.editDraftPayroll);

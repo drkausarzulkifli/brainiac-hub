@@ -78,3 +78,10 @@
   #dialog .dialog-head,#dialog .dialog-actions,#dialog .dialog-discard{display:none!important}
   #payslip-print-area{box-shadow:none;border:1px solid #ccc;max-width:100%;margin:0}
 }
+
+dialog.dialog-wide{width:min(1080px,calc(100vw - 28px));max-width:96vw}
+dialog.dialog-enlarged{width:calc(100vw - 20px);max-width:100vw;height:calc(100vh - 20px);max-height:100vh;display:flex;flex-direction:column}
+dialog.dialog-enlarged #dialog-body{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+dialog.dialog-enlarged .draft-table-scroll{max-height:none!important;flex:1}
+.draft-payroll-table thead th{position:sticky;top:0;background:#f1f5f9;z-index:2;border-bottom:1px solid var(--line)}
+

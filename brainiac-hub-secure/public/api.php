@@ -802,7 +802,7 @@ if($method==='POST' && $action==='admin_payroll_run_process') {
         $rawUnpaidDays=array_key_exists('unpaid_leave_days',$ovr)?$ovr['unpaid_leave_days']:($unpaidLeaveMap[$usr['id']]??0);
         $unpaidDays=min(31.0,max(0.0,round((float)$rawUnpaidDays,2)));
         $monthlyWages=round($basic+$allowance,2);
-        $orpDaily=$monthlyWages>0?($monthlyWages/26):0.0;
+        $orpDaily=$basic>0?($basic/26):0.0;
         $unpaidDed=$unpaidDays>0?min($monthlyWages,round($orpDaily*$unpaidDays,2)):0.0;
         $earnedStatutory=round(max(0.0,$monthlyWages-$unpaidDed),2);
 
