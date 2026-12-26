@@ -2001,11 +2001,12 @@ async function downloadPayslipPdf(slip){
 
     rowLine(leftX,yLeft,'Gaji Asas (Basic Salary)',formatRM(slip.basic_salary));yLeft+=6;
     if(Number(slip.fixed_allowance)>0){rowLine(leftX,yLeft,'Elaun Tetap Berkanun',formatRM(slip.fixed_allowance));yLeft+=6;}
-    const ul=details.unpaid_leave||{};
-    if(Number(ul.deduction)>0){rowLine(leftX,yLeft,`Cuti Tanpa Gaji (${Number(ul.days)}h x ${formatRM(ul.orp)} [÷26])`,'-'+formatRM(ul.deduction));yLeft+=6;}
     if(Number(slip.travelling_allowance)>0){rowLine(leftX,yLeft,'Elaun Perjalanan (Travelling)',formatRM(slip.travelling_allowance));yLeft+=6;}
     if(Number(slip.medical_claims)>0){rowLine(leftX,yLeft,'Bayaran Balik Tuntutan Perubatan',formatRM(slip.medical_claims));yLeft+=6;}
 
+    const ul=details.unpaid_leave||{};
+    const ulDed=Number(ul.deduction||0)||0;
+    if(ulDed>0){rowLine(rightX,yRight,`Cuti Tanpa Gaji (${Number(ul.days)}h x ${formatRM(ul.orp)})`,formatRM(ulDed));yRight+=6;}
     rowLine(rightX,yRight,`Caruman KWSP Pekerja (${eeRate}%)`,formatRM(slip.epf_employee));yRight+=6;
     const pdfSocsoLabel=Number(details.calculation?.socso_skbbk_employee||0)>0?'Caruman PERKESO Pekerja (+ SKBBK)':'Caruman PERKESO Pekerja';
     rowLine(rightX,yRight,pdfSocsoLabel,formatRM(slip.socso_employee));yRight+=6;
@@ -2031,8 +2032,8 @@ async function downloadPayslipPdf(slip){
     doc.line(rightX,y,rightX+colW,y);
     y+=6;
 
-    rowLine(leftX,y,'Jumlah Pendapatan Kasar',formatRM(Number(slip.gross_salary)+Number(slip.medical_claims)));
-    rowLine(rightX,y,'Jumlah Potongan','-' + formatRM(slip.total_deductions));
+    rowLine(leftX,y,'Jumlah Pendapatan Kasar',formatRM(Number(slip.gross_salary)+Number(slip.medical_claims)+ulDed));
+    rowLine(rightX,y,'Jumlah Potongan','-' + formatRM(Number(slip.total_deductions)+ulDed));
     y+=10;
 
     // Employer statutory box
@@ -2123,11 +2124,6 @@ function openPayslipModal(slipId){
               <b>${formatRM(slip.fixed_allowance)}</b>
             </div>
           `:''}
-          ${(()=>{const ul=details.unpaid_leave||{};return Number(ul.deduction)>0?`
-            <div class="payslip-row" style="color:var(--red)">
-              <span>Cuti Tanpa Gaji (${Number(ul.days)} hari × ${formatRM(ul.orp)}/hari)<small style="display:block;font-size:10px;color:var(--muted)">Seksyen 60I Akta Kerja 1955 (Gaji ÷ 26)</small></span>
-              <b>-${formatRM(ul.deduction)}</b>
-            </div>`:'';})()}
           ${Number(slip.travelling_allowance)>0?`
             <div class="payslip-row">
               <span>Elaun Perjalanan (Travelling)<small style="display:block;font-size:10px;color:var(--muted)">Dikecualikan KWSP, PERKESO &amp; SIP</small></span>
@@ -2140,15 +2136,21 @@ function openPayslipModal(slipId){
               <b>+${formatRM(slip.medical_claims)}</b>
             </div>
           `:''}
+          ${(()=>{const ul=details.unpaid_leave||{};const ulDed=Number(ul.deduction||0)||0;return`
           <div class="payslip-total-row">
             <span>Jumlah Pendapatan Kasar</span>
-            <span>${formatRM(Number(slip.gross_salary)+Number(slip.medical_claims))}</span>
-          </div>
+            <span>${formatRM(Number(slip.gross_salary)+Number(slip.medical_claims)+ulDed)}</span>
+          </div>`;})()}
         </div>
 
         <!-- Column 2: Deductions -->
         <div class="payslip-section">
           <h4>Potongan (Deductions)</h4>
+          ${(()=>{const ul=details.unpaid_leave||{};const ulDed=Number(ul.deduction||0)||0;return ulDed>0?`
+            <div class="payslip-row">
+              <span>Cuti Tanpa Gaji (${Number(ul.days)} hari × ${formatRM(ul.orp)}/hari)<small style="display:block;font-size:10px;color:var(--muted)">Seksyen 60I Akta Kerja 1955 (Gaji Asas ÷ 26)</small></span>
+              <b>${formatRM(ulDed)}</b>
+            </div>`:'';})()}
           <div class="payslip-row">
             <span>Caruman KWSP Pekerja (${eeRate}%)</span>
             <b>${formatRM(slip.epf_employee)}</b>
@@ -2176,10 +2178,11 @@ function openPayslipModal(slipId){
               <span>Potongan Lain-lain</span>
               <b>${formatRM(slip.other_deductions)}</b>
             </div>`:'');})()}
+          ${(()=>{const ul=details.unpaid_leave||{};const ulDed=Number(ul.deduction||0)||0;return`
           <div class="payslip-total-row" style="color:var(--red)">
             <span>Jumlah Potongan</span>
-            <span>-${formatRM(slip.total_deductions)}</span>
-          </div>
+            <span>-${formatRM(Number(slip.total_deductions)+ulDed)}</span>
+          </div>`;})()}
         </div>
       </div>
 
