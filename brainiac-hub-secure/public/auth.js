@@ -97,13 +97,15 @@ function accountForm(id=''){
 }
 async function loadBackupSummary(selector){
  const el=document.querySelector(selector);if(!el)return;
- try{
-  const s=await api('admin_backup_summary');
-  const current=document.querySelector(selector);if(!current)return;
-  current.textContent=`${s.total_tables} jadual MySQL • ${s.total_rows} baris rekod keseluruhan • Versi EHR semakan ${s.state_revision}`;
- }catch(err){
-  const current=document.querySelector(selector);if(current)current.textContent=err.message||'Ringkasan pangkalan data tidak tersedia.';
- }
+  try{
+   const s=await api('admin_backup_summary');
+   const current=document.querySelector(selector);if(!current)return;
+   current.textContent=`${s.total_tables} jadual MySQL • ${s.total_rows} baris rekod keseluruhan • Versi EHR semakan ${s.state_revision}`;
+   const tokenStatus=document.querySelector('#backup-token-status');
+   if(tokenStatus)tokenStatus.innerHTML=s.backup_token_configured?'<span style="color:#0d6955;font-weight:600">✓ Token auto-backup aktif pada pelayan</span>':'<span style="color:#b45309;font-weight:600">Belum dijana — klik Jana Token untuk aktifkan auto-backup</span>';
+  }catch(err){
+   const current=document.querySelector(selector);if(current)current.textContent=err.message||'Ringkasan pangkalan data tidak tersedia.';
+  }
 }
 async function loadSecurityAlerts(selector){
  const el=document.querySelector(selector);if(!el)return;
@@ -119,7 +121,7 @@ async function loadSecurityAlerts(selector){
  }
 }
 function openBackupDialog(){
- open('Sandaran Penuh Pangkalan Data',`<p class="dialog-copy">Muat turun salinan lengkap kesemua 14 jadual pangkalan data MySQL (rekod klinikal EHR, akaun pengguna, kehadiran GPS, cuti &amp; MC, tuntutan perubatan, penggajian dan log audit).</p><p class="field-hint" id="dialog-backup-summary">Memuatkan ringkasan jadual pangkalan data…</p><div class="records"><div class="record"><div><h3>Sandaran Pemulihan Penuh (.sql)</h3><p>Format terbaik untuk pemulihan semula terus melalui phpMyAdmin → Import sekiranya berlaku kehilangan data.</p></div><button class="primary" type="button" data-backup-format="sql">Muat Turun (.sql)</button></div><div class="record"><div><h3>Arkib Data JSON (.json)</h3><p>Salinan berstruktur untuk rujukan atau arkib dalaman (kata laluan log masuk disunting keluar).</p></div><button class="secondary" type="button" data-backup-format="json">Muat Turun (.json)</button></div></div><p class="field-hint">Simpan fail sandaran secara peribadi dan sulit. Jangan muat naik fail ini ke folder awam pelayan.</p><div class="dialog-actions"><button class="secondary" type="button" data-cancel>Tutup</button></div>`);
+ open('Sandaran Penuh Pangkalan Data',`<p class="dialog-copy">Muat turun salinan lengkap kesemua 14 jadual pangkalan data MySQL (rekod klinikal EHR, akaun pengguna, kehadiran GPS, cuti &amp; MC, tuntutan perubatan, penggajian dan log audit).</p><p class="field-hint" id="dialog-backup-summary">Memuatkan ringkasan jadual pangkalan data…</p><div class="records"><div class="record"><div><h3>Sandaran Pemulihan Penuh (.sql)</h3><p>Format terbaik untuk pemulihan semula terus melalui phpMyAdmin → Import sekiranya berlaku kehilangan data.</p></div><button class="primary" type="button" data-backup-format="sql">Muat Turun (.sql)</button></div><div class="record"><div><h3>Arkib Data JSON (.json)</h3><p>Salinan berstruktur untuk rujukan atau arkib dalaman (kata laluan log masuk disunting keluar).</p></div><button class="secondary" type="button" data-backup-format="json">Muat Turun (.json)</button></div><div class="record"><div><h3>Auto-Backup Google Drive (Token API)</h3><p id="backup-token-status">Menyemak status token…</p><div id="backup-token-box" style="display:none;margin-top:8px"><code id="backup-token-value" style="display:block;padding:6px 8px;background:#f1f5f9;border-radius:6px;font-size:11px;word-break:break-all;margin-bottom:6px"></code><button class="secondary mini-btn" type="button" id="btn-copy-backup-token">Salin Token</button></div></div><button class="secondary" type="button" id="btn-gen-backup-token">Jana Token</button></div></div><p class="field-hint">Simpan fail sandaran &amp; token secara peribadi dan sulit. Jangan muat naik fail ini ke folder awam pelayan.</p><div class="dialog-actions"><button class="secondary" type="button" data-cancel>Tutup</button></div>`);
  loadBackupSummary('#dialog-backup-summary');
 }
 async function downloadFullBackup(format,button){
@@ -156,6 +158,23 @@ document.addEventListener('click',async e=>{
  if(b.id==='account-users'){if(hasPageChanges()||dialogIsDirty()){notify('Simpan atau buang perubahan dahulu.');return}await accountUsers()}
  if(b.id==='account-backup'){if(hasPageChanges()||dialogIsDirty()){notify('Simpan atau buang perubahan dahulu.');return}openBackupDialog()}
  if(b.dataset.backupFormat){await downloadFullBackup(b.dataset.backupFormat,b)}
+ if(b.id==='btn-gen-backup-token'){
+  b.disabled=true;
+  try{
+   const res=await api('admin_backup_token_generate',{});
+   const box=document.querySelector('#backup-token-box');
+   const val=document.querySelector('#backup-token-value');
+   const st=document.querySelector('#backup-token-status');
+   if(val)val.textContent=res.token||'';
+   if(box)box.style.display='block';
+   if(st)st.innerHTML='<span style="color:#0d6955;font-weight:600">✓ Token baharu dijana (salin &amp; simpan sekarang)</span>';
+   notify('Token auto-backup berjaya dijana.');
+  }catch(err){notify(err.message||'Gagal menjana token.');}finally{b.disabled=false;}
+ }
+ if(b.id==='btn-copy-backup-token'){
+  const txt=document.querySelector('#backup-token-value')?.textContent||'';
+  if(txt&&navigator.clipboard){await navigator.clipboard.writeText(txt);notify('Token disalin ke papan keratan.');}
+ }
  if(b.id==='new-account'||b.dataset.accountEdit)accountForm(b.dataset.accountEdit||'');
  if(b.id==='account-password'){if(hasPageChanges()||dialogIsDirty()){notify('Simpan atau buang perubahan dahulu.');return}document.body.dataset.auth='password';document.querySelector('#password-cancel').textContent='Kembali';document.querySelector('#password-current').focus()}
  if(b.id==='password-cancel'){if(Number(currentUser?.must_change)){await api('logout',{});location.replace('/')}else{document.querySelector('#password-form').reset();document.body.dataset.auth='ready'}}

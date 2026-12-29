@@ -3,8 +3,134 @@ declare(strict_types=1);
 require dirname(__DIR__).'/brainiac-private/bootstrap.php';
 $action=$_GET['action']??'session';
 $method=$_SERVER['REQUEST_METHOD'];
+
+$backupTables=[
+    'hub_users','hub_state','hub_audit','hub_rate','hub_writes',
+    'hub_hr_settings','hub_staff_attendance','hub_leave_balances','hub_staff_leaves',
+    'hub_medical_allowance_balances','hub_medical_claims',
+    'hub_staff_payroll_profiles','hub_payroll_runs','hub_payslips'
+];
+function getBackupToken(array $config): string {
+    $cfgToken=trim((string)($config['backup_token']??''));
+    if(strlen($cfgToken)>=32)return $cfgToken;
+    $tokenFile=dirname(__DIR__).'/brainiac-private/backup_token.txt';
+    if(is_file($tokenFile)){
+        $fileToken=trim((string)@file_get_contents($tokenFile));
+        if(strlen($fileToken)>=32)return $fileToken;
+    }
+    return '';
+}
+function streamDatabaseBackup(PDO $pdo, array $backupTables, string $format, string $actorName, string $actorEmail): void {
+    if(!in_array($format,['sql','json'],true))fail(422,'Format sandaran tidak sah. Pilih sql atau json.');
+    if(function_exists('set_time_limit'))@set_time_limit(120);
+    $my=malaysiaNow();
+    try{$tz=new DateTimeZone('Asia/Kuala_Lumpur');$fileStamp=(new DateTimeImmutable('now',$tz))->format('Ymd_His');}catch(Throwable){$fileStamp=gmdate('Ymd_His');}
+    for($lvl=ob_get_level();$lvl>0;$lvl--){if(!@ob_end_clean())break;}
+    header('X-Content-Type-Options: nosniff');
+    $qId=fn(string $id): string => '`'.str_replace('`','``',$id).'`';
+    if($format==='json'){
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="BrainiacHub_Backup_'.$fileStamp.'.json"');
+        $meta=[
+            'app'=>'Brainiac Hub',
+            'exported_at'=>$my['iso'],
+            'timezone'=>'Asia/Kuala_Lumpur',
+            'exported_by'=>['name'=>$actorName,'email'=>$actorEmail],
+            'note'=>'Untuk pemulihan penuh termasuk kata laluan log masuk, gunakan fail sandaran .sql di phpMyAdmin.',
+            'tables'=>$backupTables
+        ];
+        echo "{\n\"meta\": ".json_encode($meta,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).",\n\"tables\": {\n";
+        $tTotal=count($backupTables);
+        foreach($backupTables as $tIdx=>$tbl){
+            echo json_encode($tbl,JSON_THROW_ON_ERROR).": [\n";
+            $stmt=query('SELECT * FROM '.$qId($tbl));
+            $first=true;
+            while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
+                if($tbl==='hub_users'&&array_key_exists('password_hash',$row))$row['password_hash']='[REDACTED]';
+                if(!$first)echo ",\n";
+                echo json_encode($row,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+                $first=false;
+            }
+            $stmt->closeCursor();
+            echo "\n]".($tIdx<$tTotal-1?",\n":"\n");
+        }
+        echo "}\n}\n";
+        exit;
+    }
+    $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    header('Content-Type: application/sql; charset=utf-8');
+    header('Content-Disposition: attachment; filename="BrainiacHub_Backup_'.$fileStamp.'.sql"');
+    echo "-- Brainiac Hub Full Database Backup\n";
+    echo "-- Generated: ".$my['iso']." (Asia/Kuala_Lumpur)\n";
+    echo "-- Exported by: ".str_replace(["\r","\n"],' ',$actorName)." <".str_replace(["\r","\n"],' ',$actorEmail).">\n";
+    echo "-- Driver: ".$driver."\n\n";
+    if($driver==='mysql'){
+        echo "SET NAMES utf8mb4;\n";
+        echo "SET FOREIGN_KEY_CHECKS = 0;\n";
+        echo "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n";
+    }
+    $qVal=function($val) use ($pdo): string {
+        if($val===null)return 'NULL';
+        if(is_int($val)||is_float($val))return (string)$val;
+        return $pdo->quote((string)$val);
+    };
+    foreach($backupTables as $tbl){
+        echo "-- --------------------------------------------------------\n";
+        echo "-- Table: ".$tbl."\n";
+        echo "-- --------------------------------------------------------\n";
+        if($driver==='mysql'){
+            $createRow=query('SHOW CREATE TABLE '.$qId($tbl))->fetch(PDO::FETCH_NUM);
+            if($createRow&&isset($createRow[1])){
+                echo "DROP TABLE IF EXISTS ".$qId($tbl).";\n";
+                echo $createRow[1].";\n\n";
+            }
+        }else{
+            $createSql=query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",[$tbl])->fetchColumn();
+            if($createSql){
+                echo "DROP TABLE IF EXISTS ".$qId($tbl).";\n";
+                echo $createSql.";\n\n";
+            }
+        }
+        $stmt=query('SELECT * FROM '.$qId($tbl));
+        $cols=null;$batch=[];$batchBytes=0;
+        $flushBatch=function() use (&$batch,&$batchBytes,&$cols,$tbl,$qId): void {
+            if(!$batch)return;
+            echo "INSERT INTO ".$qId($tbl)." (".implode(', ',array_map($qId,$cols)).") VALUES\n".implode(",\n",$batch).";\n";
+            $batch=[];$batchBytes=0;
+        };
+        while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
+            if($cols===null)$cols=array_keys($row);
+            $vals=[];
+            foreach($cols as $col)$vals[]=$qVal($row[$col]);
+            $tuple='('.implode(', ',$vals).')';
+            if($batch&&($batchBytes+strlen($tuple)>524288||count($batch)>=50))$flushBatch();
+            $batch[]=$tuple;
+            $batchBytes+=strlen($tuple);
+        }
+        $stmt->closeCursor();
+        $flushBatch();
+        echo "\n";
+    }
+    if($driver==='mysql')echo "SET FOREIGN_KEY_CHECKS = 1;\n";
+    exit;
+}
+
 if($method==='GET' && $action==='session') {
     $u=user(false);reply(['csrf'=>$_SESSION['csrf'],'user'=>$u?publicUser($u):null]);
+}
+if($method==='POST' && $action==='cron_backup_export') {
+    limit('cron_backup:'.($_SERVER['REMOTE_ADDR']??''),10);
+    $expected=getBackupToken($config);
+    if($expected==='')fail(503,'Token auto-backup belum dijana oleh Admin.');
+    $provided=trim((string)($_SERVER['HTTP_X_BACKUP_TOKEN']??''));
+    if($provided===''||!hash_equals($expected,$provided))fail(403,'Token auto-backup tidak sah.');
+    ensureHrTables();
+    $raw=file_get_contents('php://input');
+    $cb=$raw?json_decode($raw,true):[];
+    $format=strtolower(trim((string)($cb['format']??'sql')));
+    if(!in_array($format,['sql','json'],true))$format='sql';
+    audit('cron_backup_export',['format'=>$format,'tables'=>count($backupTables)],'cron');
+    streamDatabaseBackup($pdo,$backupTables,$format,'Auto-Backup Scheduler','cron@brainiachub.io');
 }
 if($method==='POST') {csrf();$b=body();}
 elseif($method!=='GET') fail(405,'Kaedah tidak dibenarkan.');
@@ -1052,12 +1178,6 @@ if($method==='GET' && $action==='admin_director_summary') {
 }
 
 // Full Database Backup (Admin only)
-$backupTables=[
-    'hub_users','hub_state','hub_audit','hub_rate','hub_writes',
-    'hub_hr_settings','hub_staff_attendance','hub_leave_balances','hub_staff_leaves',
-    'hub_medical_allowance_balances','hub_medical_claims',
-    'hub_staff_payroll_profiles','hub_payroll_runs','hub_payslips'
-];
 if($method==='GET' && $action==='admin_backup_summary') {
     ensureHrTables();
     $counts=[];$totalRows=0;
@@ -1072,106 +1192,30 @@ if($method==='GET' && $action==='admin_backup_summary') {
         'state_revision'=>$stateRow?(int)$stateRow['revision']:0,
         'total_tables'=>count($backupTables),
         'total_rows'=>$totalRows,
-        'counts'=>$counts
+        'counts'=>$counts,
+        'backup_token_configured'=>strlen(getBackupToken($config))>=32
     ]);
+}
+if($method==='POST' && $action==='admin_backup_token_generate') {
+    limit('backup_token:'.$u['id'],10);
+    $token=bin2hex(random_bytes(32));
+    $tokenFile=dirname(__DIR__).'/brainiac-private/backup_token.txt';
+    $tmpFile=$tokenFile.'.tmp.'.bin2hex(random_bytes(4));
+    if(@file_put_contents($tmpFile,$token."\n",LOCK_EX)===false||!@rename($tmpFile,$tokenFile)){
+        @unlink($tmpFile);
+        fail(500,'Gagal menyimpan token sandaran pada pelayan.');
+    }
+    @chmod($tokenFile,0600);
+    audit('admin_backup_token_generate',[],$u['id']);
+    reply(['ok'=>true,'token'=>$token,'message'=>'Token auto-backup baharu berjaya dijana.']);
 }
 if($method==='POST' && $action==='admin_backup_export') {
     limit('backup:'.$u['id'],20);
     ensureHrTables();
     $format=strtolower(trim((string)($b['format']??'sql')));
     if(!in_array($format,['sql','json'],true))fail(422,'Format sandaran tidak sah. Pilih sql atau json.');
-    if(function_exists('set_time_limit'))@set_time_limit(120);
-    $my=malaysiaNow();
-    try{$tz=new DateTimeZone('Asia/Kuala_Lumpur');$fileStamp=(new DateTimeImmutable('now',$tz))->format('Ymd_His');}catch(Throwable){$fileStamp=gmdate('Ymd_His');}
     audit('admin_backup_export',['format'=>$format,'tables'=>count($backupTables)],$u['id']);
-    for($lvl=ob_get_level();$lvl>0;$lvl--){if(!@ob_end_clean())break;}
-    header('X-Content-Type-Options: nosniff');
-    $qId=fn(string $id): string => '`'.str_replace('`','``',$id).'`';
-    if($format==='json'){
-        header('Content-Type: application/json; charset=utf-8');
-        header('Content-Disposition: attachment; filename="BrainiacHub_Backup_'.$fileStamp.'.json"');
-        $meta=[
-            'app'=>'Brainiac Hub',
-            'exported_at'=>$my['iso'],
-            'timezone'=>'Asia/Kuala_Lumpur',
-            'exported_by'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email']],
-            'note'=>'Untuk pemulihan penuh termasuk kata laluan log masuk, gunakan fail sandaran .sql di phpMyAdmin.',
-            'tables'=>$backupTables
-        ];
-        echo "{\n\"meta\": ".json_encode($meta,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).",\n\"tables\": {\n";
-        $tTotal=count($backupTables);
-        foreach($backupTables as $tIdx=>$tbl){
-            echo json_encode($tbl,JSON_THROW_ON_ERROR).": [\n";
-            $stmt=query('SELECT * FROM '.$qId($tbl));
-            $first=true;
-            while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
-                if($tbl==='hub_users'&&array_key_exists('password_hash',$row))$row['password_hash']='[REDACTED]';
-                if(!$first)echo ",\n";
-                echo json_encode($row,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
-                $first=false;
-            }
-            $stmt->closeCursor();
-            echo "\n]".($tIdx<$tTotal-1?",\n":"\n");
-        }
-        echo "}\n}\n";
-        exit;
-    }
-    $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-    header('Content-Type: application/sql; charset=utf-8');
-    header('Content-Disposition: attachment; filename="BrainiacHub_Backup_'.$fileStamp.'.sql"');
-    echo "-- Brainiac Hub Full Database Backup\n";
-    echo "-- Generated: ".$my['iso']." (Asia/Kuala_Lumpur)\n";
-    echo "-- Exported by: ".str_replace(["\r","\n"],' ',$u['name'])." <".str_replace(["\r","\n"],' ',$u['email']).">\n";
-    echo "-- Driver: ".$driver."\n\n";
-    if($driver==='mysql'){
-        echo "SET NAMES utf8mb4;\n";
-        echo "SET FOREIGN_KEY_CHECKS = 0;\n";
-        echo "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n";
-    }
-    $qVal=function($val) use ($pdo): string {
-        if($val===null)return 'NULL';
-        if(is_int($val)||is_float($val))return (string)$val;
-        return $pdo->quote((string)$val);
-    };
-    foreach($backupTables as $tbl){
-        echo "-- --------------------------------------------------------\n";
-        echo "-- Table: ".$tbl."\n";
-        echo "-- --------------------------------------------------------\n";
-        if($driver==='mysql'){
-            $createRow=query('SHOW CREATE TABLE '.$qId($tbl))->fetch(PDO::FETCH_NUM);
-            if($createRow&&isset($createRow[1])){
-                echo "DROP TABLE IF EXISTS ".$qId($tbl).";\n";
-                echo $createRow[1].";\n\n";
-            }
-        }else{
-            $createSql=query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",[$tbl])->fetchColumn();
-            if($createSql){
-                echo "DROP TABLE IF EXISTS ".$qId($tbl).";\n";
-                echo $createSql.";\n\n";
-            }
-        }
-        $stmt=query('SELECT * FROM '.$qId($tbl));
-        $cols=null;$batch=[];$batchBytes=0;
-        $flushBatch=function() use (&$batch,&$batchBytes,&$cols,$tbl,$qId): void {
-            if(!$batch)return;
-            echo "INSERT INTO ".$qId($tbl)." (".implode(', ',array_map($qId,$cols)).") VALUES\n".implode(",\n",$batch).";\n";
-            $batch=[];$batchBytes=0;
-        };
-        while($row=$stmt->fetch(PDO::FETCH_ASSOC)){
-            if($cols===null)$cols=array_keys($row);
-            $vals=[];
-            foreach($cols as $col)$vals[]=$qVal($row[$col]);
-            $tuple='('.implode(', ',$vals).')';
-            if($batch&&($batchBytes+strlen($tuple)>524288||count($batch)>=50))$flushBatch();
-            $batch[]=$tuple;
-            $batchBytes+=strlen($tuple);
-        }
-        $stmt->closeCursor();
-        $flushBatch();
-        echo "\n";
-    }
-    if($driver==='mysql')echo "SET FOREIGN_KEY_CHECKS = 1;\n";
-    exit;
+    streamDatabaseBackup($pdo,$backupTables,$format,(string)$u['name'],(string)$u['email']);
 }
 
 fail(404,'Tindakan tidak ditemui.');
