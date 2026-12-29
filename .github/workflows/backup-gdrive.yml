@@ -1,0 +1,82 @@
+name: Daily Backup Brainiac Hub to Google Drive
+
+on:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 AM Asia/Kuala_Lumpur (UTC+8)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: check
+        env:
+          BACKUP_TOKEN: ${{ secrets.BRAINIAC_BACKUP_TOKEN }}
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+        run: |
+          if [ -z "$BACKUP_TOKEN" ] || [ -z "$GDRIVE_SA_JSON" ]; then
+            echo "ERROR: Please set BRAINIAC_BACKUP_TOKEN and GDRIVE_SA_JSON in GitHub Repository Secrets."
+            exit 1
+          fi
+
+      - name: Download SQL backup from brainiachub.io
+        id: dump
+        env:
+          BACKUP_TOKEN: ${{ secrets.BRAINIAC_BACKUP_TOKEN }}
+        run: |
+          STAMP=$(TZ=Asia/Kuala_Lumpur date +%Y%m%d_%H%M%S)
+          OUT="/tmp/BrainiacHub_Backup_${STAMP}.sql"
+          curl -sSf -X POST \
+            -H "X-Backup-Token: $BACKUP_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"format":"sql"}' \
+            "https://brainiachub.io/api.php?action=cron_backup_export" \
+            -o "$OUT"
+          head -n 1 "$OUT" | grep -q "Brainiac Hub Full Database Backup"
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          echo "name=BrainiacHub_Backup_${STAMP}.sql" >> "$GITHUB_OUTPUT"
+
+      - name: Install Google Drive API client
+        run: pip install --quiet google-api-python-client google-auth
+
+      - name: Upload to Google Drive and keep latest 30 backups
+        env:
+          GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
+          GDRIVE_FOLDER_ID: '1ykpAerAoSoh_xWaEy4OqqO3Z60ROwd6b'
+          BACKUP_FILE: ${{ steps.dump.outputs.file }}
+          BACKUP_NAME: ${{ steps.dump.outputs.name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+          from googleapiclient.http import MediaFileUpload
+
+          sa_info = json.loads(os.environ['GDRIVE_SA_JSON'])
+          creds = service_account.Credentials.from_service_account_info(
+              sa_info, scopes=['https://www.googleapis.com/auth/drive']
+          )
+          drive = build('drive', 'v3', credentials=creds)
+          folder_id = os.environ['GDRIVE_FOLDER_ID']
+
+          media = MediaFileUpload(os.environ['BACKUP_FILE'], mimetype='application/sql', resumable=True)
+          meta = {'name': os.environ['BACKUP_NAME'], 'parents': [folder_id]}
+          created = drive.files().create(
+              body=meta, media_body=media, fields='id,name,size', supportsAllDrives=True
+          ).execute()
+          print('Uploaded:', created)
+
+          res = drive.files().list(
+              q=f"'{folder_id}' in parents and trashed = false",
+              orderBy='createdTime desc',
+              fields='files(id,name,createdTime)',
+              pageSize=100,
+              supportsAllDrives=True,
+              includeItemsFromAllDrives=True,
+          ).execute()
+          files = res.get('files', [])
+          for old in files[30:]:
+              drive.files().update(fileId=old['id'], body={'trashed': True}, supportsAllDrives=True).execute()
+              print('Trashed old backup:', old['name'])
+          PY
