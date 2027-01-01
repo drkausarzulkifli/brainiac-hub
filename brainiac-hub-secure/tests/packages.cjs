@@ -101,4 +101,28 @@ assert.deepEqual(alaSp.quotas,{eip:0,ot:0,speech:1});
 const combo=SP.createPackageFromTemplate('combo_ot_speech');
 assert.deepEqual(combo.quotas,{eip:0,ot:3,speech:2});
 
-console.log('PASS packages: monthly renewal, stop month, one-off carryover, idempotent Hadir deduction, Tidak hadir reversal, and all catalog packages.');
+// 4. 2-month carryover reset (requires Admin approval)
+const studentC={
+ id:'student-c',
+ name:'Student C',
+ programs:['eip'],
+ packages:[SP.createPackageFromTemplate('eip_2d',{startMonth:'2026-11'})],
+ sessionLedger:[]
+};
+// Month 2 (2026-12): 1 month elapsed -> not due for reset yet
+assert.equal(SP.getStudentBalanceSummary(studentC,'2026-12').eip.carryover,8);
+assert.equal(SP.getStudentBalanceSummary(studentC,'2026-12').resetDuePackages.length,0);
+// Month 3 (2027-01): 2 months elapsed -> resetDue=true, carryover still kept until Admin approves!
+const janBal=SP.getStudentBalanceSummary(studentC,'2027-01');
+assert.equal(janBal.eip.carryover,16);
+assert.equal(janBal.eip.resetDue,true);
+assert.equal(janBal.resetDuePackages.length,1);
+// Admin approves reset in 2027-01 -> carryover resets to 0, monthly quota 8/8 remains, 2-month cycle restarts
+SP.approveCarryoverReset(studentC.packages[0],'2027-01','Admin Test');
+const afterReset=SP.getStudentBalanceSummary(studentC,'2027-01');
+assert.equal(afterReset.eip.carryover,0);
+assert.equal(afterReset.eip.monthRemaining,8);
+assert.equal(afterReset.eip.total,8);
+assert.equal(afterReset.resetDuePackages.length,0);
+
+console.log('PASS packages: monthly renewal, stop month, 2-month carryover reset approval, one-off carryover, idempotent Hadir deduction, Tidak hadir reversal, and all catalog packages.');

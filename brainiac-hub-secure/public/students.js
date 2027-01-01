@@ -14,8 +14,24 @@ const studentFields=[['name','Nama murid'],['ic','IC murid'],['dob','Tarikh lahi
 let editingStudentId=null,studentQuery='',editingStudentPackages=[],editingStudentLedger=[];
 function studentRoster(){const profiles=Array.isArray(data.studentProfiles)?data.studentProfiles:[];const known=new Set(profiles.map(s=>s.id));const seeds=[...new Map(data.sessions.map(s=>[s.name,s])).values()].filter(s=>!known.has(s.name)).map(s=>({id:s.name,name:s.name,legacy:true}));return [...profiles,...seeds];}
 function studentField(key,label,value='',required=false){const extra=key==='name'?'maxlength="120"':key==='address'?'maxlength="1000"':'maxlength="160"';return `<label class="field">${label}${required?' <span class="student-required">*</span>':''}${key==='address'?`<textarea name="${key}" rows="3" ${extra}>${esc(value)}</textarea>`:`<input name="${key}" type="${key==='guardianPhone'?'tel':'text'}" value="${esc(value)}" ${extra} ${required?'required':''} autocomplete="off">`}</label>`;}
-function studentDirectory(){document.querySelector('#subtitle').textContent='Urus maklumat murid dan penjaga, kemudian atur penempatan kelas.';content.innerHTML=`<section class="panel"><div class="panel-head"><div><h2>Daftar pelajar</h2><p>${studentRoster().length} murid · Rekod pelajar berdaftar</p></div><span class="badge green">Profil murid & penjaga</span></div><div class="student-directory-tools"><label class="search">${icon('search')}<input id="student-search" aria-label="Cari nama murid atau penjaga" placeholder="Cari nama murid atau penjaga…" value="${esc(studentQuery)}"></label><p>Profil disimpan pada server dan boleh dicapai oleh pasukan.</p></div><div class="records" id="student-directory-rows">${studentDirectoryRows()}</div></section>`;}
-function studentDirectoryRows(){const q=studentQuery.trim().toLowerCase(),rows=studentRoster().filter(s=>[s.name,s.guardianName].some(v=>(v||'').toLowerCase().includes(q)));return rows.length?rows.map(s=>`<div class="record student-record"><div class="person"><span class="avatar">${esc(s.name[0]||'?')}</span><div><h3>${esc(s.name)}</h3><p>${s.guardianName?'Penjaga: '+esc(s.guardianName):'Maklumat penjaga belum diisi'}</p><p>Umur: ${esc(birthAge(studentBirthDate(s),malaysiaToday())||'Belum diisi')}</p><small>${s.legacy?'Pelajar sedia ada':'Pelajar berdaftar'} · Sedia untuk dijadualkan</small>${typeof StudentPackages!=='undefined'?`<div class="pkg-balance-row">${StudentPackages.formatBalancePillsHtml(s)}</div>`:''}</div></div><div class="record-actions"><button class="secondary" data-view-student="${esc(s.id)}">Lihat profil</button><button class="text-btn" data-edit-student="${esc(s.id)}">Edit</button></div></div>`).join(''):'<p class="empty">Tiada murid sepadan. Cuba nama lain atau tambah pelajar baharu.</p>';}
+function studentDirectory(){
+ const roster=studentRoster();
+ const isAdmin=typeof currentUser!=='undefined'&&currentUser?.role==='admin';
+ const resetDueStudents=isAdmin&&typeof StudentPackages!=='undefined'
+  ?roster.filter(s=>StudentPackages.getStudentBalanceSummary(s).resetDuePackages.length>0)
+  :[];
+ const resetBanner=resetDueStudents.length?`<div style="margin-bottom:14px;padding:12px 14px;border-radius:10px;border:1px solid #f59e0b;background:#fffbeb;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><b style="color:#92400e">⏳ Kelulusan Reset Baki Carry Forward (2 Bulan)</b><p style="margin:2px 0 0;font-size:12px;color:#78350f">${resetDueStudents.length} pelajar mempunyai baki sesi carry forward melebihi 2 bulan dan menunggu kelulusan Admin untuk reset.</p></div><button type="button" class="primary mini-btn" id="btn-approve-all-carryover-reset" style="background:#b45309">✓ Luluskan Semua Reset (${resetDueStudents.length})</button></div>`:'';
+ document.querySelector('#subtitle').textContent='Urus maklumat murid dan penjaga, kemudian atur penempatan kelas.';
+ content.innerHTML=`<section class="panel"><div class="panel-head"><div><h2>Daftar pelajar</h2><p>${roster.length} murid · Rekod pelajar berdaftar</p></div><span class="badge green">Profil murid & penjaga</span></div>${resetBanner}<div class="student-directory-tools"><label class="search">${icon('search')}<input id="student-search" aria-label="Cari nama murid atau penjaga" placeholder="Cari nama murid atau penjaga…" value="${esc(studentQuery)}"></label><p>Profil disimpan pada server dan boleh dicapai oleh pasukan.</p></div><div class="records" id="student-directory-rows">${studentDirectoryRows()}</div></section>`;
+}
+function studentDirectoryRows(){
+ const q=studentQuery.trim().toLowerCase(),rows=studentRoster().filter(s=>[s.name,s.guardianName].some(v=>(v||'').toLowerCase().includes(q)));
+ const isAdmin=typeof currentUser!=='undefined'&&currentUser?.role==='admin';
+ return rows.length?rows.map(s=>{
+  const hasResetDue=isAdmin&&typeof StudentPackages!=='undefined'&&StudentPackages.getStudentBalanceSummary(s).resetDuePackages.length>0;
+  return `<div class="record student-record"><div class="person"><span class="avatar">${esc(s.name[0]||'?')}</span><div><h3>${esc(s.name)}</h3><p>${s.guardianName?'Penjaga: '+esc(s.guardianName):'Maklumat penjaga belum diisi'}</p><p>Umur: ${esc(birthAge(studentBirthDate(s),malaysiaToday())||'Belum diisi')}</p><small>${s.legacy?'Pelajar sedia ada':'Pelajar berdaftar'} · Sedia untuk dijadualkan</small>${typeof StudentPackages!=='undefined'?`<div class="pkg-balance-row">${StudentPackages.formatBalancePillsHtml(s)}</div>`:''}</div></div><div class="record-actions">${hasResetDue?`<button class="secondary" data-approve-student-reset="${esc(s.id)}" style="border-color:#d97706;color:#92400e">✓ Luluskan Reset Baki</button>`:''}<button class="secondary" data-view-student="${esc(s.id)}">Lihat profil</button><button class="text-btn" data-edit-student="${esc(s.id)}">Edit</button></div></div>`;
+ }).join(''):'<p class="empty">Tiada murid sepadan. Cuba nama lain atau tambah pelajar baharu.</p>';
+}
 function refreshStudentPackageFieldset(){const el=document.querySelector('#student-packages-fieldset');if(el&&typeof StudentPackages!=='undefined')el.outerHTML=StudentPackages.renderPackageManagerFieldset({packages:editingStudentPackages,sessionLedger:editingStudentLedger});}
 function openStudentForm(id=null){const profile=id?studentRoster().find(s=>s.id===id):null;if(id&&!profile)return;editingStudentId=id;editingStudentPackages=structuredClone(Array.isArray(profile?.packages)?profile.packages:[]);editingStudentLedger=structuredClone(Array.isArray(profile?.sessionLedger)?profile.sessionLedger:[]);const s=profile||{};open(id?'Edit pelajar':'Tambah pelajar',`<form id="student-form"><div class="student-form-note">${icon('shield')}<p>Medan bertanda * wajib; butiran lain boleh dilengkapkan kemudian.</p></div><fieldset class="student-fieldset"><legend>Maklumat murid</legend>${studentField('name','Nama murid',s.name||'',true)}<div class="form-grid">${studentField('ic','IC murid',s.ic||'')}${studentField('okuCard','No. kad OKU',s.okuCard||'')}</div>${studentBirthFields(s)}${studentField('okuType','Jenis OKU',s.okuType||'')}<p class="field-hint">Kad dan jenis OKU boleh dikosongkan jika tiada atau belum tersedia.</p></fieldset><fieldset class="student-fieldset"><legend>Maklumat penjaga</legend>${studentField('guardianName','Nama penjaga',s.guardianName||'')}<div class="form-grid">${studentField('guardianIc','No. IC penjaga',s.guardianIc||'')}${studentField('guardianPhone','No. tel penjaga',s.guardianPhone||'')}</div>${studentField('address','Alamat',s.address||'')}</fieldset><fieldset class="student-fieldset"><legend>Pekerjaan ibu / ayah</legend><div class="form-grid">${studentField('motherJob','Pekerjaan ibu',s.motherJob||'')}${studentField('fatherJob','Pekerjaan ayah',s.fatherJob||'')}</div></fieldset>${typeof StudentPackages!=='undefined'?StudentPackages.renderPackageManagerFieldset({packages:editingStudentPackages,sessionLedger:editingStudentLedger}):''}<p id="student-form-error" role="alert"></p><div class="dialog-actions"><button class="secondary" type="button" data-cancel>Batal</button><button class="primary" type="submit">${id?'Simpan perubahan':'Simpan pelajar'}</button></div></form>`);}
 function viewStudentProfile(id){const s=studentRoster().find(s=>s.id===id);if(!s)return;open('Profil pelajar',`<div class="student-profile-title"><span class="avatar">${esc(s.name[0]||'?')}</span><div><h3>${esc(s.name)}</h3><p class="field-hint">Profil pelajar</p></div></div><p><b>Umur hari ini:</b> ${esc(birthAge(studentBirthDate(s),malaysiaToday())||'Belum diisi')}</p>${typeof StudentPackages!=='undefined'?`<div class="pkg-balance-row" style="margin-bottom:16px">${StudentPackages.formatBalancePillsHtml(s)}</div>`:''}<dl class="student-profile-details">${studentFields.filter(([key])=>key!=='name').map(([key,label])=>`<div><dt>${label}</dt><dd>${esc((key==='dob'?studentBirthDate(s):s[key])||'Belum diisi')}</dd></div>`).join('')}</dl><div class="dialog-actions"><button class="secondary" data-cancel>Tutup</button><button class="primary" data-edit-student="${esc(s.id)}">Edit maklumat</button></div>`);}
@@ -23,7 +39,7 @@ function validateStudentProfile(s,profiles,editingId){if(!s.name.trim())return '
 function upsertStudentProfile(profiles,profile,id){return id?profiles.map(s=>s.id===id?{...s,...profile,id}:s):[...profiles,profile];}
 document.addEventListener('input',e=>{if(e.target.id==='student-search'){studentQuery=e.target.value;document.querySelector('#student-directory-rows').innerHTML=studentDirectoryRows()}if(e.target.closest('#student-form'))document.querySelector('#student-form-error').textContent='';});
 document.addEventListener('change',e=>{if(e.target.id==='pkg-template-select'){const box=document.querySelector('#pkg-custom-fields');if(box)box.hidden=e.target.value!=='custom';}});
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.viewStudent)viewStudentProfile(b.dataset.viewStudent);if(b.dataset.editStudent)openStudentForm(b.dataset.editStudent);
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.viewStudent)viewStudentProfile(b.dataset.viewStudent);if(b.dataset.editStudent)openStudentForm(b.dataset.editStudent);
  if(b.id==='pkg-add-btn'&&typeof StudentPackages!=='undefined'){
   const tpl=document.querySelector('#pkg-template-select')?.value;if(!tpl){notify('Pilih pakej daripada senarai dahulu.');return}
   let pkg;
@@ -44,6 +60,44 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(b.dataset.pkgToggle&&typeof StudentPackages!=='undefined'){
   const p=editingStudentPackages.find(x=>x.id===b.dataset.pkgToggle);
   if(p){if(p.status==='stopped'){p.status='active';p.stoppedMonth=null;}else{p.status='stopped';p.stoppedMonth=StudentPackages.currentMonthMY();}refreshStudentPackageFieldset();}
+ }
+ if(b.dataset.pkgApproveReset&&typeof StudentPackages!=='undefined'){
+  if(typeof currentUser==='undefined'||currentUser?.role!=='admin'){notify('Hanya Admin boleh meluluskan reset baki.');return}
+  const p=editingStudentPackages.find(x=>x.id===b.dataset.pkgApproveReset);
+  if(p&&StudentPackages.approveCarryoverReset(p,StudentPackages.currentMonthMY(),currentUser?.name||'Admin')){
+   refreshStudentPackageFieldset();
+   notify('Reset baki diluluskan. Tekan Simpan perubahan untuk mengesahkan.');
+  }
+ }
+ if(b.dataset.approveStudentReset&&typeof StudentPackages!=='undefined'){
+  if(typeof currentUser==='undefined'||currentUser?.role!=='admin'){notify('Hanya Admin boleh meluluskan reset baki.');return}
+  const sid=b.dataset.approveStudentReset;
+  const ym=StudentPackages.currentMonthMY();
+  const prev=structuredClone(data.studentProfiles);
+  const st=(data.studentProfiles||[]).find(x=>x.id===sid);
+  if(st){
+   const due=StudentPackages.getStudentBalanceSummary(st,ym).resetDuePackages;
+   due.forEach(p=>StudentPackages.approveCarryoverReset(p,ym,currentUser?.name||'Admin'));
+   b.disabled=true;
+   if(!(await save())){data.studentProfiles=prev;b.disabled=false;notify('Gagal menyimpan kelulusan reset baki.');return}
+   studentDirectory();
+   notify(`Reset baki carry forward untuk ${st.name} telah diluluskan.`);
+  }
+ }
+ if(b.id==='btn-approve-all-carryover-reset'&&typeof StudentPackages!=='undefined'){
+  if(typeof currentUser==='undefined'||currentUser?.role!=='admin'){notify('Hanya Admin boleh meluluskan reset baki.');return}
+  const ym=StudentPackages.currentMonthMY();
+  const prev=structuredClone(data.studentProfiles);
+  let count=0;
+  for(const st of (data.studentProfiles||[])){
+   const due=StudentPackages.getStudentBalanceSummary(st,ym).resetDuePackages;
+   if(due.length){due.forEach(p=>StudentPackages.approveCarryoverReset(p,ym,currentUser?.name||'Admin'));count++;}
+  }
+  if(!count)return;
+  b.disabled=true;
+  if(!(await save())){data.studentProfiles=prev;b.disabled=false;notify('Gagal menyimpan kelulusan reset baki.');return}
+  studentDirectory();
+  notify(`Reset baki carry forward untuk ${count} pelajar telah diluluskan.`);
  }
  if(b.dataset.pkgRemove){
   editingStudentPackages=editingStudentPackages.filter(x=>x.id!==b.dataset.pkgRemove);

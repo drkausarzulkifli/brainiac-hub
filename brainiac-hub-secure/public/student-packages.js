@@ -112,17 +112,31 @@ function isPackageActiveForMonth(pkg,ym,ledger=[]){
  return pkg.status!=='stopped';
 }
 
+function getCarryoverCycleStart(pkg,ym){
+ const start=pkg?.startMonth||ym;
+ const resetYm=pkg?.lastCarryoverResetMonth;
+ if(resetYm&&/^\d{4}-\d{2}$/.test(resetYm)&&resetYm>start)return resetYm;
+ return start;
+}
+
 function getPackageRemainingForMonth(pkg,ledger,programme,ym){
  const quota=Number(pkg?.quotas?.[programme])||0;
- if(quota<=0)return {total:0,monthQuota:0,monthRemaining:0,used:0,remaining:0,carryover:0};
+ if(quota<=0)return {total:0,monthQuota:0,monthRemaining:0,used:0,remaining:0,carryover:0,resetDue:false};
  const entries=(Array.isArray(ledger)?ledger:[]).filter(e=>e.packageId===pkg.id&&e.programme===programme);
  if(pkg.billingCycle==='monthly'){
   const monthsActive=getMonthlyAccruedCount(pkg,ym);
-  if(monthsActive<=0)return {total:0,monthQuota:0,monthRemaining:0,used:0,remaining:0,carryover:0};
+  if(monthsActive<=0)return {total:0,monthQuota:0,monthRemaining:0,used:0,remaining:0,carryover:0,resetDue:false};
   const isPostStop=pkg.status==='stopped'&&pkg.stoppedMonth&&ym>pkg.stoppedMonth;
   const monthQuota=isPostStop?0:quota;
-  const usedBeforeMonth=entries.filter(e=>e.month&&e.month<ym).length;
-  const accruedBeforeMonth=(isPostStop?monthsActive:monthsActive-1)*quota;
+  const cycleStart=getCarryoverCycleStart(pkg,ym);
+  const capMonth=isPostStop?pkg.stoppedMonth:ym;
+  let accruedBeforeMonth=0;
+  let usedBeforeMonth=0;
+  if(ym>cycleStart){
+   const cycleMonths=monthsInclusive(cycleStart,capMonth);
+   accruedBeforeMonth=(isPostStop?cycleMonths:Math.max(0,cycleMonths-1))*quota;
+   usedBeforeMonth=entries.filter(e=>e.month&&e.month>=cycleStart&&e.month<ym).length;
+  }
   const carryoverIn=Math.max(0,accruedBeforeMonth-usedBeforeMonth);
   const curYm=currentMonthMY();
   const usedInMonth=entries.filter(e=>e.month===ym||(!e.month&&ym===curYm)).length;
@@ -131,26 +145,29 @@ function getPackageRemainingForMonth(pkg,ledger,programme,ym){
   const usedFromMonth=Math.max(0,usedInMonth-usedFromCarry);
   const monthRemaining=Math.max(0,monthQuota-usedFromMonth);
   const remaining=monthRemaining+carryover;
-  return {total:monthQuota,monthQuota,monthRemaining,used:usedInMonth,remaining,carryover};
+  const monthsSinceReset=Math.max(0,monthsInclusive(cycleStart,ym)-1);
+  const resetDue=monthsSinceReset>=2&&carryover>0;
+  return {total:monthQuota,monthQuota,monthRemaining,used:usedInMonth,remaining,carryover,resetDue};
  }
  const used=entries.length;
  const remaining=Math.max(0,quota-used);
- return {total:quota,monthQuota:quota,monthRemaining:remaining,used,remaining,carryover:0};
+ return {total:quota,monthQuota:quota,monthRemaining:remaining,used,remaining,carryover:0,resetDue:false};
 }
 
 function getStudentBalanceSummary(student,ym=currentMonthMY()){
  const packages=Array.isArray(student?.packages)?student.packages:[];
  const ledger=Array.isArray(student?.sessionLedger)?student.sessionLedger:[];
  const summary={
-  eip:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0},
-  ot:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0},
-  speech:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0},
+  eip:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0,resetDue:false},
+  ot:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0,resetDue:false},
+  speech:{total:0,monthRemaining:0,used:0,remaining:0,carryover:0,overQuota:0,resetDue:false},
+  resetDuePackages:[],
   activePackages:[]
  };
 
  for(const pkg of packages){
   if(!isPackageActiveForMonth(pkg,ym,ledger))continue;
-  const pkgStats={pkg,byProgramme:{}};
+  const pkgStats={pkg,byProgramme:{},resetDue:false};
   let hasAny=false;
   for(const prog of ['eip','ot','speech']){
    const st=getPackageRemainingForMonth(pkg,ledger,prog,ym);
@@ -161,9 +178,11 @@ function getStudentBalanceSummary(student,ym=currentMonthMY()){
     summary[prog].carryover+=st.carryover;
     summary[prog].used+=st.used;
     summary[prog].remaining+=st.remaining;
+    if(st.resetDue){summary[prog].resetDue=true;pkgStats.resetDue=true;}
     pkgStats.byProgramme[prog]=st;
    }
   }
+  if(pkgStats.resetDue)summary.resetDuePackages.push(pkg);
   if(hasAny)summary.activePackages.push(pkgStats);
  }
 
@@ -279,22 +298,36 @@ function formatBalancePillsHtml(student,ym=currentMonthMY()){
    pills.push(`<span class="badge ${cls}" title="Baki bulan ${ym}">${PROG_LABELS[prog]}: ${formatProgBalanceText(b)}${b.overQuota?` (+${b.overQuota} lebih kuota)`:''}</span>`);
   }
  }
+ if(bal.resetDuePackages&&bal.resetDuePackages.length){
+  pills.push(`<span class="badge amber" title="Baki carry forward telah mencapai 2 bulan dan memerlukan kelulusan Admin untuk reset">⏳ Reset baki (perlu kelulusan Admin)</span>`);
+ }
  return pills.length?pills.join(' '):'<span class="badge">Tiada pakej aktif</span>';
+}
+
+function approveCarryoverReset(pkg,ym=currentMonthMY(),approverName=''){
+ if(!pkg||pkg.billingCycle!=='monthly')return false;
+ pkg.lastCarryoverResetMonth=ym;
+ if(approverName)pkg.resetApprovedBy=approverName;
+ pkg.resetApprovedAt=new Date().toISOString();
+ return true;
 }
 
 function renderPackageManagerFieldset(student){
  const pkgs=Array.isArray(student?.packages)?student.packages:[];
  const ledger=Array.isArray(student?.sessionLedger)?student.sessionLedger:[];
  const ym=currentMonthMY();
+ const isAdmin=typeof currentUser!=='undefined'&&currentUser?.role==='admin';
  const escFn=typeof esc==='function'?esc:(s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
  return `
   <fieldset class="student-fieldset" id="student-packages-fieldset">
    <legend>Pakej &amp; Kuota Sesi (${escFn(ym)})</legend>
-   <p class="field-hint">Pakej bulanan ditetapkan semula setiap bulan (baki sesi yang tidak hadir dibawa ke bulan seterusnya sebagai <b>+baki</b>). Kehadiran <b>Hadir</b> akan menolak baki secara automatik.</p>
+   <p class="field-hint">Pakej bulanan ditetapkan semula setiap bulan (baki sesi yang tidak hadir dibawa ke bulan seterusnya sebagai <b>+baki</b> dan ditetapkan semula setiap <b>2 bulan</b> dengan kelulusan Admin). Kehadiran <b>Hadir</b> akan menolak baki secara automatik.</p>
    <div class="pkg-active-list" id="pkg-active-list">
     ${pkgs.length?pkgs.map(p=>{
+     let resetDue=false;
      const parts=['eip','ot','speech'].filter(k=>(p.quotas?.[k]||0)>0).map(k=>{
       const st=getPackageRemainingForMonth(p,ledger,k,ym);
+      if(st.resetDue)resetDue=true;
       return `${PROG_LABELS[k]}: <b>${formatProgBalanceText(st)}</b>`;
      }).join(' · ');
      const isStopped=p.status==='stopped';
@@ -303,8 +336,11 @@ function renderPackageManagerFieldset(student){
        <strong>${escFn(p.label)}</strong>
        <small>${p.billingCycle==='monthly'?'Pembaharuan bulanan':'Pakej sekali'} · ${isStopped?'Dihentikan':'Aktif'}</small>
        <div class="pkg-quotas">${parts||'Tiada kuota'}</div>
+       ${resetDue?`<div style="margin-top:4px;font-size:11px;color:#92400e;font-weight:600">⏳ Baki carry forward telah mencapai 2 bulan — perlu kelulusan Admin untuk reset.</div>`:''}
+       ${p.lastCarryoverResetMonth?`<div style="margin-top:2px;font-size:11px;color:var(--muted)">Reset baki terakhir: ${escFn(p.lastCarryoverResetMonth)}${p.resetApprovedBy?' ('+escFn(p.resetApprovedBy)+')':''}</div>`:''}
       </div>
       <div class="record-actions">
+       ${resetDue&&isAdmin?`<button type="button" class="primary mini-btn" data-pkg-approve-reset="${escFn(p.id)}" style="background:#b45309">✓ Luluskan Reset Baki</button>`:''}
        <button type="button" class="secondary" data-pkg-toggle="${escFn(p.id)}">${isStopped?'Aktifkan':'Hentikan'}</button>
        <button type="button" class="text-btn" data-pkg-remove="${escFn(p.id)}">Buang</button>
       </div>
@@ -350,6 +386,7 @@ global.StudentPackages={
  getStudentBalanceSummary,
  findDeductiblePackage,
  syncStudentSessionAttendance,
+ approveCarryoverReset,
  formatBalancePillsHtml,
  renderPackageManagerFieldset
 };
