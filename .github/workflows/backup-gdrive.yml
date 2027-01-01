@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check required secrets
+        id: check
         env:
           BACKUP_TOKEN: ${{ secrets.BRAINIAC_BACKUP_TOKEN }}
           GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
@@ -19,7 +20,11 @@ jobs:
             echo "ERROR: Please set BRAINIAC_BACKUP_TOKEN in GitHub Repository Secrets."
             exit 1
           fi
-          if [ -z "$GDRIVE_WEBHOOK_URL" ] && [ -z "$GDRIVE_SA_JSON" ]; then
+          if [ -n "$GDRIVE_WEBHOOK_URL" ]; then
+            echo "method=webhook" >> "$GITHUB_OUTPUT"
+          elif [ -n "$GDRIVE_SA_JSON" ]; then
+            echo "method=sa" >> "$GITHUB_OUTPUT"
+          else
             echo "ERROR: Please set GDRIVE_WEBHOOK_URL (or GDRIVE_SA_JSON) in GitHub Repository Secrets."
             exit 1
           fi
@@ -42,7 +47,7 @@ jobs:
           echo "name=BrainiacHub_Backup_${STAMP}.sql" >> "$GITHUB_OUTPUT"
 
       - name: Upload to Google Drive via Apps Script Webhook
-        if: ${{ secrets.GDRIVE_WEBHOOK_URL != '' }}
+        if: steps.check.outputs.method == 'webhook'
         env:
           GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
           BACKUP_FILE: ${{ steps.dump.outputs.file }}
@@ -74,11 +79,11 @@ jobs:
           PY
 
       - name: Install Google Drive API client (Service Account fallback)
-        if: ${{ secrets.GDRIVE_WEBHOOK_URL == '' && secrets.GDRIVE_SA_JSON != '' }}
+        if: steps.check.outputs.method == 'sa'
         run: pip install --quiet google-api-python-client google-auth
 
       - name: Upload to Google Drive via Service Account
-        if: ${{ secrets.GDRIVE_WEBHOOK_URL == '' && secrets.GDRIVE_SA_JSON != '' }}
+        if: steps.check.outputs.method == 'sa'
         env:
           GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
           GDRIVE_FOLDER_ID: '1ykpAerAoSoh_xWaEy4OqqO3Z60ROwd6b'
