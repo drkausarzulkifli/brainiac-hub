@@ -381,8 +381,10 @@ function studentBalanceBadgeForProg(studentId,programme,dateStr){
   const sum=StudentPackages.getStudentBalanceSummary(st,ym);
   const b=sum[programme];
   if(!b)return '';
-  if(b.total===0&&b.overQuota===0)return `<span class="badge">Tiada pakej ${StudentPackages.PROG_LABELS[programme]}</span>`;
-  return `<span class="badge ${b.remaining===0?'amber':'green'}">Baki ${StudentPackages.PROG_LABELS[programme]}: ${b.remaining}/${b.total}${b.overQuota?` (+${b.overQuota} lebih)`:''}</span>`;
+  if(b.total===0&&b.carryover===0&&b.overQuota===0)return `<span class="badge">Tiada pakej ${StudentPackages.PROG_LABELS[programme]}</span>`;
+  const mRem=b.monthRemaining!==undefined?b.monthRemaining:b.remaining;
+  const txt=b.total>0?`${mRem}/${b.total}${b.carryover>0?` +${b.carryover} baki`:''}`:`+${b.carryover} baki`;
+  return `<span class="badge ${b.remaining===0?'amber':'green'}">Baki ${StudentPackages.PROG_LABELS[programme]}: ${txt}${b.overQuota?` (+${b.overQuota} lebih)`:''}</span>`;
 }
 function renderStudentAttendanceSection(){
   const selDate=getStudentAttendanceDate();

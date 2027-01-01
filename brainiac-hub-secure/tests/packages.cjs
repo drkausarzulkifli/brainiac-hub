@@ -47,23 +47,30 @@ SP.syncStudentSessionAttendance('student-a',{sourceKey:'eip:2026-11-25:pagi:Cikg
 SP.syncStudentSessionAttendance('student-a',{sourceKey:'eip:2026-11-26:pagi:Cikgu',programme:'eip',date:'2026-11-26',attendance:'Hadir'});
 assert.equal(SP.getStudentBalanceSummary(studentA,'2026-11').eip.remaining,6);
 
-// Next month (2026-12) -> 6 carried over + 8 new = 14 remaining (out of 16 accrued), OT=1, Speech=1
+// Next month (2026-12) -> denominator resets to monthly quota (8), 6 carried over separately (8/8 +6 baki = 14 total remaining), OT=1, Speech=1
 bal=SP.getStudentBalanceSummary(studentA,'2026-12');
+assert.equal(bal.eip.total,8);
+assert.equal(bal.eip.monthRemaining,8);
+assert.equal(bal.eip.carryover,6);
 assert.equal(bal.eip.remaining,14);
-assert.equal(bal.eip.total,16);
+assert.equal(bal.ot.total,1);
 assert.equal(bal.ot.remaining,1);
+assert.equal(bal.speech.total,1);
 assert.equal(bal.speech.remaining,1);
+assert(SP.formatBalancePillsHtml(studentA,'2026-12').includes('EIP: 8/8 +6 baki'));
 
-// Stop package in 2026-12 -> no new accrual in 2027-01, but 14 EIP + 1 OT + 1 Speech carryover remains usable until complete!
+// Stop package in 2026-12 -> no new accrual in 2027-01 (total=0), but 14 EIP + 1 OT + 1 Speech carryover remains usable until complete!
 studentA.packages[0].status='stopped';
 studentA.packages[0].stoppedMonth='2026-12';
-assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.total,16);
+assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.total,0);
+assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.carryover,14);
 assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.remaining,14);
 assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').ot.remaining,1);
 
 // Deduct 1 carried-over EIP in 2027-01 -> 13 remaining
 SP.syncStudentSessionAttendance('student-a',{sourceKey:'eip:2027-01-05:pagi:Cikgu',programme:'eip',date:'2027-01-05',attendance:'Hadir'});
 assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.remaining,13);
+assert.equal(SP.getStudentBalanceSummary(studentA,'2027-01').eip.carryover,13);
 
 // 2. Student B: Custom 5 OT sessions (one-off) + Combo 3 OT & 2 Speech + EIP 3d
 const studentB={
