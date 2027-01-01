@@ -10,13 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check required secrets
-        id: check
         env:
           BACKUP_TOKEN: ${{ secrets.BRAINIAC_BACKUP_TOKEN }}
+          GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
           GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
         run: |
-          if [ -z "$BACKUP_TOKEN" ] || [ -z "$GDRIVE_SA_JSON" ]; then
-            echo "ERROR: Please set BRAINIAC_BACKUP_TOKEN and GDRIVE_SA_JSON in GitHub Repository Secrets."
+          if [ -z "$BACKUP_TOKEN" ]; then
+            echo "ERROR: Please set BRAINIAC_BACKUP_TOKEN in GitHub Repository Secrets."
+            exit 1
+          fi
+          if [ -z "$GDRIVE_WEBHOOK_URL" ] && [ -z "$GDRIVE_SA_JSON" ]; then
+            echo "ERROR: Please set GDRIVE_WEBHOOK_URL (or GDRIVE_SA_JSON) in GitHub Repository Secrets."
             exit 1
           fi
 
@@ -37,10 +41,44 @@ jobs:
           echo "file=$OUT" >> "$GITHUB_OUTPUT"
           echo "name=BrainiacHub_Backup_${STAMP}.sql" >> "$GITHUB_OUTPUT"
 
-      - name: Install Google Drive API client
+      - name: Upload to Google Drive via Apps Script Webhook
+        if: ${{ secrets.GDRIVE_WEBHOOK_URL != '' }}
+        env:
+          GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
+          BACKUP_FILE: ${{ steps.dump.outputs.file }}
+          BACKUP_NAME: ${{ steps.dump.outputs.name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          with open(os.environ['BACKUP_FILE'], 'r', encoding='utf-8') as f:
+              sql_content = f.read()
+
+          payload = json.dumps({
+              'filename': os.environ['BACKUP_NAME'],
+              'content': sql_content,
+          }).encode('utf-8')
+
+          req = urllib.request.Request(
+              os.environ['GDRIVE_WEBHOOK_URL'],
+              data=payload,
+              headers={'Content-Type': 'application/json'},
+              method='POST',
+          )
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              body = resp.read().decode('utf-8', errors='replace')
+              print('Apps Script response:', body)
+              data = json.loads(body)
+              if not data.get('ok'):
+                  raise SystemExit(f"Upload failed: {body}")
+          PY
+
+      - name: Install Google Drive API client (Service Account fallback)
+        if: ${{ secrets.GDRIVE_WEBHOOK_URL == '' && secrets.GDRIVE_SA_JSON != '' }}
         run: pip install --quiet google-api-python-client google-auth
 
-      - name: Upload to Google Drive and keep latest 30 backups
+      - name: Upload to Google Drive via Service Account
+        if: ${{ secrets.GDRIVE_WEBHOOK_URL == '' && secrets.GDRIVE_SA_JSON != '' }}
         env:
           GDRIVE_SA_JSON: ${{ secrets.GDRIVE_SA_JSON }}
           GDRIVE_FOLDER_ID: '1ykpAerAoSoh_xWaEy4OqqO3Z60ROwd6b'
